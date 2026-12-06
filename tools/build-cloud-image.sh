@@ -62,6 +62,10 @@ getent ahostsv4 deb.debian.org
 printf '%s\n' virtio virtio_pci virtio_ring virtio_blk virtio_net virtio_scsi >> /etc/initramfs-tools/modules
 apt-get update
 apt-get install -y --no-install-recommends /tmp/custom-linux-image.deb cloud-init openssh-server
+. /etc/os-release
+if [[ $ID == ubuntu ]]; then
+    apt-get install -y --no-install-recommends grub-pc-bin grub-efi-amd64-bin grub2-common
+fi
 bash /tmp/rebuild-systemd-in-guest.sh
 # Bound journald disk/tmpfs usage without disabling logs or core cloud services.
 install -d /etc/systemd/journald.conf.d
@@ -89,6 +93,13 @@ GRUB_TIMEOUT=1
 GRUB_CMDLINE_LINUX_DEFAULT="console=tty1 console=ttyS0,115200n8"
 GRUB
 update-initramfs -u -k all
+if [[ $ID == ubuntu ]]; then
+    # virt-resize renumbers Ubuntu's GPT entries; refresh embedded GRUB prefixes.
+    # These commands target only the guest disk. Secure Boot is intentionally off.
+    grub-install --target=i386-pc --boot-directory=/boot --recheck /dev/sda
+    grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot \
+        --removable --no-nvram --recheck --force
+fi
 update-grub
 rm -f /tmp/custom-linux-image.deb
 apt-get clean

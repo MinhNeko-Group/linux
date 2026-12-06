@@ -235,7 +235,10 @@ for line in (p / 'packages-before.tsv').read_text().splitlines():
         continue
     if arch not in ('amd64', 'all'):
         raise SystemExit('Foreign-architecture systemd package cannot be rebuilt: ' + name)
-    if re.search(r'-(dev|dbg|dbgsym|doc|tests?|udeb)(?::|$)', name) or section.split('/')[-1] in ('debug', 'doc', 'devel', 'libdevel'):
+    # Noble's official Server cloud base includes systemd-dev metadata. Preserve
+    # and rebuild that already-installed all-architecture package, not new -devs.
+    preinstalled_metadata = name.split(':', 1)[0] == 'systemd-dev'
+    if not preinstalled_metadata and (re.search(r'-(dev|dbg|dbgsym|doc|tests?|udeb)(?::|$)', name) or section.split('/')[-1] in ('debug', 'doc', 'devel', 'libdevel')):
         raise SystemExit('Use a runtime-only base image; preinstalled non-runtime systemd package: ' + name)
     targets.append(name)
 if 'systemd' not in {x.split(':', 1)[0] for x in targets}:

@@ -13,6 +13,11 @@ on:
         required: false
         default: ''
         type: string
+      debian_image_run_id:
+        description: Optional run containing successful Debian 12/13 images and boot evidence
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -88,7 +93,40 @@ jobs:
         with:
           name: kernel-amd64
           path: dist-kernel
+      - name: Verify successful Debian image jobs
+        if: inputs.debian_image_run_id != '' && startsWith(matrix.distro, 'debian-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEBIAN_RUN_ID: ${{ inputs.debian_image_run_id }}
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          [[ "$DEBIAN_RUN_ID" =~ ^[0-9]+$ ]]
+          gh run view "$DEBIAN_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > previous-jobs.json
+          python3 -c 'import json,os; jobs=json.load(open("previous-jobs.json"))["jobs"]; assert any(j["name"]=="images ("+os.environ["DISTRO"]+")" and j["conclusion"]=="success" for j in jobs)'
+      - uses: actions/download-artifact@v4
+        if: inputs.debian_image_run_id != '' && startsWith(matrix.distro, 'debian-')
+        with:
+          name: cloud-${{ matrix.distro }}
+          path: dist-cloud/${{ matrix.distro }}
+          run-id: ${{ inputs.debian_image_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify reused Debian images and test evidence
+        if: inputs.debian_image_run_id != '' && startsWith(matrix.distro, 'debian-')
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          cd "dist-cloud/$DISTRO"
+          sha256sum -c SHA256SUMS
+          python3 -c 'import json; assert json.load(open("image-info.json"))["format"]=="qcow2"'
+          test -s "$DISTRO-systemd-source.tar.gz"
+          grep -qx 'Status: success' minhneko-systemd-build/manifest.txt
+          for firmware in bios uefi; do
+            grep -F 'MINHNEKO_BOOT_OK=6.18.0-minhneko-cloud' "boot-$firmware.log"
+            grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "boot-$firmware.log"
+            grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "boot-$firmware.log"
+          done
       - name: Install native image build and boot-test tools
+        if: inputs.debian_image_run_id == '' || !startsWith(matrix.distro, 'debian-')
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf \
@@ -112,6 +150,7 @@ jobs:
             run : debug sh 'ip -4 route show default | grep -q "^default " && getent ahostsv4 deb.debian.org'
           rm -f /tmp/guestfs-network-test.img
       - name: Build image and test BIOS plus UEFI
+        if: inputs.debian_image_run_id == '' || !startsWith(matrix.distro, 'debian-')
         env:
           DISTRO: ${{ matrix.distro }}
         run: |
