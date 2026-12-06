@@ -41,6 +41,9 @@ export LOCALVERSION=''
 export RUSTUP_TOOLCHAIN=1.82.0 RUSTC=rustc HOSTRUSTC=rustc RUSTDOC=rustdoc
 export BINDGEN="${BINDGEN:-bindgen}" LIBCLANG_PATH=/usr/lib/llvm-19/lib
 export KDEB_PKGVERSION=6.18.0-minhneko.cloud.1 KDEB_CHANGELOG_DIST=noble
+# Clang 19 reports AMD DML2's 2056-byte frame against CONFIG_FRAME_WARN=2048.
+# Keep that warning visible and retain the driver; all other WERROR checks stay.
+export KCFLAGS="${KCFLAGS:-} -Wno-error=frame-larger-than"
 export KDEB_SOURCENAME=linux-upstream
 expected_release=6.18.0-minhneko-cloud
 
@@ -184,6 +187,7 @@ bindgen=$bindgen_version
 clang=$(clang-19 --version | head -n 1)
 llvm=-19
 jobs=$jobs
+kcflags=$KCFLAGS
 deb_build_profiles=$DEB_BUILD_PROFILES
 btf_preserved=$btf_enabled
 METADATA
