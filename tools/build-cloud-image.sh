@@ -14,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 pkg="$(dpkg-deb -f "$kernel_deb" Package)"
 [[ $pkg == linux-image-* ]] || exit 1
 kernel_release="${pkg#linux-image-}"
-for tool in curl qemu-img virt-resize virt-customize guestfish cloud-localds qemu-system-x86_64; do
+for tool in curl qemu-img virt-resize virt-customize virt-copy-out virt-sparsify guestfish cloud-localds qemu-system-x86_64; do
     command -v "$tool" >/dev/null || { echo "Missing: $tool" >&2; exit 1; }
 done
 case "$distro" in
@@ -26,7 +26,7 @@ case "$distro" in
 esac
 mkdir -p "$out"
 export LIBGUESTFS_BACKEND=direct
-export LIBGUESTFS_MEMSIZE=2048
+export LIBGUESTFS_MEMSIZE=3072
 # HTTPS plus upstream digest verification; do not label this a GPG verification.
 curl -fsSL --retry 3 "$base_url/$sums" -o "$work/$sums"
 curl -fL --retry 3 "$base_url/$base_name" -o "$work/base.qcow2"
@@ -45,6 +45,19 @@ export DEBIAN_FRONTEND=noninteractive
 printf '%s\n' virtio virtio_pci virtio_ring virtio_blk virtio_net virtio_scsi >> /etc/initramfs-tools/modules
 apt-get update
 apt-get install -y --no-install-recommends /tmp/custom-linux-image.deb cloud-init openssh-server
+bash /tmp/rebuild-systemd-in-guest.sh
+# Bound journald disk/tmpfs usage without disabling logs or core cloud services.
+install -d /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/60-minhneko-cloud.conf <<'JOURNALD'
+[Journal]
+Compress=yes
+SystemMaxUse=128M
+RuntimeMaxUse=32M
+SystemMaxFileSize=16M
+RuntimeMaxFileSize=8M
+JOURNALD
+install -D -m 0755 /tmp/cloud-systemd-selftest.sh /usr/local/libexec/minhneko-cloud-selftest
+rm -f /tmp/rebuild-systemd-in-guest.sh /tmp/cloud-systemd-selftest.sh
 # Debian has no separate Server edition: use the headless generic cloud base.
 for desktop_package in gdm3 lightdm sddm xserver-xorg gnome-shell plasma-desktop; do
     if dpkg-query -W -f='${Status}' "$desktop_package" 2>/dev/null | grep -qx 'install ok installed'; then
@@ -72,18 +85,25 @@ INSTALL
 virt-customize -v -x -a "$work/custom.qcow2" --network \
     --upload "$kernel_deb:/tmp/custom-linux-image.deb" \
     --upload "$work/install.sh:/tmp/install-cloud-kernel.sh" \
+    --upload "$repo_dir/tools/rebuild-systemd-in-guest.sh:/tmp/rebuild-systemd-in-guest.sh" \
+    --upload "$repo_dir/tools/cloud-systemd-selftest.sh:/tmp/cloud-systemd-selftest.sh" \
     --run-command 'bash /tmp/install-cloud-kernel.sh' --delete /tmp/install-cloud-kernel.sh \
     > "$out/customize.log" 2>&1 || {
         tail -150 "$out/customize.log"
         exit 1
     }
+virt-copy-out -a "$work/custom.qcow2" /var/lib/minhneko-systemd-build "$out"
+tar -czf "$out/$distro-systemd-source.tar.gz" -C "$out/minhneko-systemd-build" sources
+# Source is available separately on the release; do not fill the runtime disk with build artifacts.
+virt-customize -a "$work/custom.qcow2" --no-network --delete /var/lib/minhneko-systemd-build/sources
+virt-sparsify --in-place "$work/custom.qcow2"
 # Test a disposable overlay: no test users, keys, instance IDs or logs enter the release disk.
 [[ -c /dev/kvm ]] || { echo 'KVM required for release boot tests.' >&2; exit 1; }
 cat > "$work/user-data" <<EOF
 #cloud-config
 ssh_pwauth: false
 runcmd:
-  - [sh, -c, 'echo MINHNEKO_ARCH=\$(uname -m) > /dev/ttyS0; echo MINHNEKO_BOOT_OK=\$(uname -r) > /dev/ttyS0']
+  - [sh, -c, 'bash /usr/local/libexec/minhneko-cloud-selftest > /dev/ttyS0 2>&1']
 power_state:
   mode: poweroff
   delay: now
@@ -112,6 +132,8 @@ for firmware in bios uefi; do
     [[ $status == 0 ]] || { tail -100 "$work/boot-$firmware.log"; echo "QEMU failed: $firmware ($status)" >&2; exit 1; }
     grep -F "MINHNEKO_BOOT_OK=$kernel_release" "$work/boot-$firmware.log"
     grep -F 'MINHNEKO_ARCH=x86_64' "$work/boot-$firmware.log"
+    grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "$work/boot-$firmware.log"
+    grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "$work/boot-$firmware.log"
 done
 final="$out/$distro-server-minhneko-cloud-amd64.img"
 # The .img filename intentionally contains QCOW2, not a raw disk.
@@ -130,12 +152,15 @@ Architecture: amd64 / x86_64
 Kernel: $kernel_release
 Kernel-package: $pkg
 Source-commit: $(git -C "$repo_dir" rev-parse HEAD)
+Systemd: rebuilt distro-patched source package; systemctl included, see systemd evidence
+Optimizations: generic distro build flags; bounded journald 128M disk / 32M runtime
+Performance: boot and PID1 memory observations recorded; no speedup claimed without baseline
 Base-image-URL: $base_url/$base_name
 Base-image-$sum_cmd: $expected
 Virtual-disk-size: 20 GiB
 Default-user: $default_user
 Login: cloud-init SSH public key required; no fixed credentials
-Boot-tests: QEMU/KVM BIOS and UEFI, custom kernel and x86_64 verified
+Boot-tests: QEMU/KVM BIOS and UEFI; kernel, systemd PID1, systemctl service lifecycle, udev, journald, SSH, DHCP/DNS and cloud-init
 Secure-Boot: unsupported; custom kernel is unsigned
 EOF
 (cd "$out" && sha256sum "$(basename "$final")" > SHA256SUMS)

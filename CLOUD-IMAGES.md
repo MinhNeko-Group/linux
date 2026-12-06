@@ -56,6 +56,14 @@ Sau khi cloud-init hoàn tất, kết nối `ssh -p 2222 ubuntu@127.0.0.1` hoặ
 
 Proxmox/OpenStack và các nền tảng hỗ trợ cloud-init có thể import QCOW2 rồi cung cấp SSH public key, mạng và metadata theo cơ chế của nền tảng. Đuôi `.img` không làm thay đổi format; khi cần chỉ định format thủ công, chọn `qcow2`.
 
+## systemd và systemctl được rebuild
+
+Mỗi image rebuild source package systemd đã có bản vá từ repository chính thức của chính distro đó, không ép bốn distro dùng cùng một bản systemd upstream mới nhất. `systemctl`, udev và các runtime library đang được sử dụng được đóng gói lại nhất quán theo Debian packaging. Dùng cấu hình/feature tích hợp của distro và AMD64 generic, không dùng `-march=native` hoặc tự ý cắt SSH, cloud-init, mạng hay udev.
+
+Tối ưu thận trọng giới hạn journald ở 128 MiB trên disk và 32 MiB trong runtime/tmpfs, bật nén log và giữ thời gian GRUB chờ 1 giây. Quy trình ghi số liệu boot và bộ nhớ PID 1 trong log kiểm thử; không khẳng định nhanh hơn hoặc tốn ít RAM hơn khi chưa có benchmark đối chứng. Không có bug cụ thể được cung cấp, nên các bugfix được hưởng là bản vá sẵn trong source package được chọn, không phải lời cam kết sửa mọi lỗi.
+
+Release có `*-systemd-source.tar.gz` chứa source tương ứng và `*-build-evidence.tar.gz` ghi phiên bản, flags và kết quả build. Build trong libguestfs/chroot không thay thế được toàn bộ upstream test suite. QEMU BIOS/UEFI kiểm thử systemd làm PID 1, phiên bản rebuild, `systemctl` start/restart/stop service, udev, journald, SSH, DHCP/DNS và cloud-init. Các giới hạn hoặc test bị bỏ qua được ghi trong manifest build.
+
 ## Build lại
 
 Chạy workflow thủ công trên GitHub Actions với tag mới bắt đầu bằng `cloud-amd64-`. Workflow build package AMD64 một lần rồi build bốn distro song song. Chỉ khi cả bốn image boot-test thành công mới tạo release; không ghi đè release có sẵn. Output cuối phải là `.img` chứa QCOW2 và nhỏ hơn giới hạn 2 GiB mỗi asset của GitHub Releases.
