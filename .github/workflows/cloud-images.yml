@@ -8,9 +8,15 @@ on:
         required: true
         default: cloud-amd64-6.18-20261206
         type: string
+      kernel_run_id:
+        description: Optional successful kernel artifact run ID; kernel source must match
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: cloud-images-${{ inputs.release_tag }}
@@ -22,7 +28,30 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Verify reused kernel source
+        if: inputs.kernel_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
+        run: |
+          [[ "$KERNEL_RUN_ID" =~ ^[0-9]+$ ]]
+          source_sha=$(gh run view "$KERNEL_RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          git fetch --depth=1 origin "$source_sha"
+          git diff --exit-code "$source_sha" HEAD -- .config Makefile Kbuild Kconfig arch block certs \
+            crypto drivers fs include init io_uring ipc kernel lib mm net rust samples scripts \
+            security sound usr virt tools/build-kernel-deb.sh tools/build-cloud-kernel.sh
+      - uses: actions/download-artifact@v4
+        if: inputs.kernel_run_id != ''
+        with:
+          name: kernel-amd64
+          path: dist-kernel
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify reused artifact checksums
+        if: inputs.kernel_run_id != ''
+        run: cd dist-kernel && sha256sum -c SHA256SUMS
       - name: Install kernel build dependencies
+        if: inputs.kernel_run_id == ''
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev \
@@ -32,6 +61,7 @@ jobs:
           cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build custom AMD64 kernel package
+        if: inputs.kernel_run_id == ''
         env:
           RUSTUP_TOOLCHAIN: 1.82.0
           LIBCLANG_PATH: /usr/lib/llvm-19/lib
@@ -64,6 +94,15 @@ jobs:
           sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
+          # Ubuntu kernel files are root-readable by default; supermin is unprivileged.
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get install -y linux-image-generic
+          fi
+          sudo chmod 0644 /boot/vmlinuz-*
+          LIBGUESTFS_BACKEND=direct libguestfs-test-tool > guestfs-preflight.log 2>&1 || {
+            cat guestfs-preflight.log
+            exit 1
+          }
       - name: Build image and test BIOS plus UEFI
         env:
           DISTRO: ${{ matrix.distro }}
