@@ -91,7 +91,8 @@ jobs:
       - name: Install native image build and boot-test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf
+          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf \
+            isc-dhcp-client dhcpcd-base
           # libguestfs auto-selects passt when installed; its sandbox fails on this runner.
           # Without this optional package it uses QEMU's SLIRP user-mode network.
           sudo apt-get remove -y passt
@@ -106,6 +107,10 @@ jobs:
             cat guestfs-preflight.log
             exit 1
           }
+          qemu-img create -f raw /tmp/guestfs-network-test.img 64M
+          LIBGUESTFS_BACKEND=direct guestfish --network -a /tmp/guestfs-network-test.img \
+            run : debug sh 'ip -4 route show default | grep -q "^default " && getent ahostsv4 deb.debian.org'
+          rm -f /tmp/guestfs-network-test.img
       - name: Build image and test BIOS plus UEFI
         env:
           DISTRO: ${{ matrix.distro }}
