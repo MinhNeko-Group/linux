@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Run on a disposable cloud-init/QEMU test overlay, not on the builder host.
 set -euo pipefail
+trap 'status=$?; printf "MINHNEKO_SELFTEST_FAIL=line:%s status:%s command:%s\n" "$LINENO" "$status" "$BASH_COMMAND"; systemctl --failed --no-pager || true; exit "$status"' ERR
 [[ $EUID == 0 ]] || { echo 'Run this guest self-test as root.' >&2; exit 1; }
 [[ $(cat /proc/1/comm) == systemd ]] || { echo 'PID 1 is not systemd' >&2; exit 1; }
 version="$(dpkg-query -W -f='${Version}' systemd)"

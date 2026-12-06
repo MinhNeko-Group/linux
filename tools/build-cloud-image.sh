@@ -173,6 +173,10 @@ virt-customize -a "$work/custom.qcow2" --no-network \
 }
 virt-sparsify --in-place "$work/custom.qcow2"
 # Test a disposable overlay: no test users, keys, instance IDs or logs enter the release disk.
+candidate="$out/$distro-candidate-untested.img"
+qemu-img convert -p -c -f qcow2 -O qcow2 "$work/custom.qcow2" "$candidate"
+printf 'UNTETSTED diagnostic candidate; never publish as a successful release image.\nKernel: %s\nSource-commit: %s\n' \
+    "$kernel_release" "$(git -C "$repo_dir" rev-parse HEAD)" > "$out/candidate-status.txt"
 [[ -c /dev/kvm ]] || { echo 'KVM required for release boot tests.' >&2; exit 1; }
 cat > "$work/user-data" <<EOF
 #cloud-config
@@ -205,11 +209,17 @@ for firmware in bios uefi; do
     set -e
     cp "$work/boot-$firmware.log" "$out/boot-$firmware.log"
     [[ $status == 0 ]] || { tail -100 "$work/boot-$firmware.log"; echo "QEMU failed: $firmware ($status)" >&2; exit 1; }
-    grep -F "MINHNEKO_BOOT_OK=$kernel_release" "$work/boot-$firmware.log"
-    grep -F 'MINHNEKO_ARCH=x86_64' "$work/boot-$firmware.log"
-    grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "$work/boot-$firmware.log"
-    grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "$work/boot-$firmware.log"
-    grep -F 'MINHNEKO_SQUASHFS_XZ_OK=1' "$work/boot-$firmware.log"
+    if ! {
+        grep -F "MINHNEKO_BOOT_OK=$kernel_release" "$work/boot-$firmware.log" &&
+        grep -F 'MINHNEKO_ARCH=x86_64' "$work/boot-$firmware.log" &&
+        grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "$work/boot-$firmware.log" &&
+        grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "$work/boot-$firmware.log" &&
+        grep -F 'MINHNEKO_SQUASHFS_XZ_OK=1' "$work/boot-$firmware.log"
+    }; then
+        echo "Runtime selftest did not pass: $firmware" >&2
+        tail -220 "$work/boot-$firmware.log"
+        exit 1
+    fi
 done
 bios_id="$(sed -n 's/^MINHNEKO_MACHINE_ID=\([0-9a-f]\{32\}\).*/\1/p' "$work/boot-bios.log")"
 uefi_id="$(sed -n 's/^MINHNEKO_MACHINE_ID=\([0-9a-f]\{32\}\).*/\1/p' "$work/boot-uefi.log")"
@@ -219,7 +229,8 @@ uefi_id="$(sed -n 's/^MINHNEKO_MACHINE_ID=\([0-9a-f]\{32\}\).*/\1/p' "$work/boot
 }
 final="$out/$distro-server-minhneko-cloud-amd64.img"
 # The .img filename intentionally contains QCOW2, not a raw disk.
-qemu-img convert -p -c -f qcow2 -O qcow2 "$work/custom.qcow2" "$final"
+mv "$candidate" "$final"
+rm -f "$out/candidate-status.txt"
 qemu-img check "$final"
 qemu-img info --output=json "$final" > "$out/image-info.json"
 [[ $(stat -c %s "$final") -lt $((2 * 1024 * 1024 * 1024)) ]] || {
