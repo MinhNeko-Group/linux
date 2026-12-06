@@ -40,7 +40,7 @@ export KBUILD_DEBARCH=amd64 KCONFIG_CONFIG=.config
 export LOCALVERSION=''
 export RUSTUP_TOOLCHAIN=1.82.0 RUSTC=rustc HOSTRUSTC=rustc RUSTDOC=rustdoc
 export BINDGEN="${BINDGEN:-bindgen}" LIBCLANG_PATH=/usr/lib/llvm-19/lib
-export KDEB_PKGVERSION=6.18.0-minhneko.cloud.1 KDEB_CHANGELOG_DIST=noble
+export KDEB_PKGVERSION=6.18.0-minhneko.cloud.2 KDEB_CHANGELOG_DIST=noble
 # Clang 19 reports AMD DML2's 2056-byte frame against CONFIG_FRAME_WARN=2048.
 # Keep that warning visible and retain the driver; all other WERROR checks stay.
 export KCFLAGS="${KCFLAGS:-} -Wno-error=frame-larger-than"
@@ -77,7 +77,7 @@ export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T 
 export KBUILD_BUILD_USER=minhneko KBUILD_BUILD_HOST=cloud-builder
 # debian/rules derives its banner build number from the Debian revision; use
 # that same deterministic value rather than an incrementing .version counter.
-export KBUILD_BUILD_VERSION=minhneko.cloud.1
+export KBUILD_BUILD_VERSION=minhneko.cloud.2
 # These profiles skip both debug packaging (without losing BTF) and external
 # module headers, since only the image package is needed for the cloud image.
 export DEB_BUILD_PROFILES='pkg.linux-upstream.nokerneldbg pkg.linux-upstream.nokernelheaders'
@@ -122,6 +122,8 @@ cloud_symbols=(
     VIRTIO_BLK NET INET NETDEVICES VIRTIO_NET VIRTIO_CONSOLE
     SCSI BLK_DEV_SD SCSI_VIRTIO TTY SERIAL_8250 SERIAL_8250_CONSOLE
     EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD
+    # Ubuntu Server's preinstalled snaps use XZ-compressed SquashFS images.
+    SQUASHFS SQUASHFS_XZ SQUASHFS_XATTR
 )
 for symbol in "${cloud_symbols[@]}"; do
     scripts/config --file .config --enable "$symbol"

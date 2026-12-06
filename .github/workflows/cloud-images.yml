@@ -13,8 +13,8 @@ on:
         required: false
         default: ''
         type: string
-      debian_image_run_id:
-        description: Optional run containing successful Debian 12/13 images and boot evidence
+      image_run_id:
+        description: Optional run with successful images to refresh; unsuccessful distro jobs build fresh
         required: false
         default: ''
         type: string
@@ -93,40 +93,25 @@ jobs:
         with:
           name: kernel-amd64
           path: dist-kernel
-      - name: Verify successful Debian image jobs
-        if: inputs.debian_image_run_id != '' && startsWith(matrix.distro, 'debian-')
+      - name: Select successful image job for reuse
+        id: reuse
+        if: inputs.image_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          DEBIAN_RUN_ID: ${{ inputs.debian_image_run_id }}
+          IMAGE_RUN_ID: ${{ inputs.image_run_id }}
           DISTRO: ${{ matrix.distro }}
         run: |
-          [[ "$DEBIAN_RUN_ID" =~ ^[0-9]+$ ]]
-          gh run view "$DEBIAN_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > previous-jobs.json
-          python3 -c 'import json,os; jobs=json.load(open("previous-jobs.json"))["jobs"]; assert any(j["name"]=="images ("+os.environ["DISTRO"]+")" and j["conclusion"]=="success" for j in jobs)'
+          [[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ ]]
+          gh run view "$IMAGE_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > previous-jobs.json
+          python3 -c 'import json,os; jobs=json.load(open("previous-jobs.json"))["jobs"]; reuse=any(j["name"]=="images ("+os.environ["DISTRO"]+")" and j["conclusion"]=="success" for j in jobs); print("reuse="+str(reuse).lower())' >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
-        if: inputs.debian_image_run_id != '' && startsWith(matrix.distro, 'debian-')
+        if: steps.reuse.outputs.reuse == 'true'
         with:
           name: cloud-${{ matrix.distro }}
-          path: dist-cloud/${{ matrix.distro }}
-          run-id: ${{ inputs.debian_image_run_id }}
+          path: reused-cloud/${{ matrix.distro }}
+          run-id: ${{ inputs.image_run_id }}
           github-token: ${{ github.token }}
-      - name: Verify reused Debian images and test evidence
-        if: inputs.debian_image_run_id != '' && startsWith(matrix.distro, 'debian-')
-        env:
-          DISTRO: ${{ matrix.distro }}
-        run: |
-          cd "dist-cloud/$DISTRO"
-          sha256sum -c SHA256SUMS
-          python3 -c 'import json; assert json.load(open("image-info.json"))["format"]=="qcow2"'
-          test -s "$DISTRO-systemd-source.tar.gz"
-          grep -qx 'Status: success' minhneko-systemd-build/manifest.txt
-          for firmware in bios uefi; do
-            grep -F 'MINHNEKO_BOOT_OK=6.18.0-minhneko-cloud' "boot-$firmware.log"
-            grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "boot-$firmware.log"
-            grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "boot-$firmware.log"
-          done
       - name: Install native image build and boot-test tools
-        if: inputs.debian_image_run_id == '' || !startsWith(matrix.distro, 'debian-')
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf \
@@ -149,13 +134,37 @@ jobs:
           LIBGUESTFS_BACKEND=direct guestfish --network -a /tmp/guestfs-network-test.img \
             run : debug sh 'ip -4 route show default | grep -q "^default " && getent ahostsv4 deb.debian.org'
           rm -f /tmp/guestfs-network-test.img
-      - name: Build image and test BIOS plus UEFI
-        if: inputs.debian_image_run_id == '' || !startsWith(matrix.distro, 'debian-')
+      - name: Verify reused image and original build evidence
+        if: steps.reuse.outputs.reuse == 'true'
         env:
           DISTRO: ${{ matrix.distro }}
         run: |
+          cd "reused-cloud/$DISTRO"
+          sha256sum -c SHA256SUMS
+          test -s "$DISTRO-server-minhneko-cloud-amd64.img"
+          qemu-img info --output=json "$DISTRO-server-minhneko-cloud-amd64.img" > "$RUNNER_TEMP/reused-$DISTRO-image-info.json"
+          python3 -c 'import json,sys; infos=[json.load(open(p)) for p in sys.argv[1:]]; assert all(i["format"]=="qcow2" and not i.get("backing-filename") and not i.get("full-backing-filename") for i in infos)' image-info.json "$RUNNER_TEMP/reused-$DISTRO-image-info.json"
+          test -s "$DISTRO-systemd-source.tar.gz"
+          tar -tzf "$DISTRO-systemd-source.tar.gz" >/dev/null
+          grep -qx "Distribution: $DISTRO" manifest.txt
+          grep -qx 'Kernel: 6.18.0-minhneko-cloud' manifest.txt
+          grep -qx 'Status: success' minhneko-systemd-build/manifest.txt
+          for firmware in bios uefi; do
+            grep -F 'MINHNEKO_BOOT_OK=6.18.0-minhneko-cloud' "boot-$firmware.log"
+            grep -F 'MINHNEKO_ARCH=x86_64' "boot-$firmware.log"
+            grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "boot-$firmware.log"
+            grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "boot-$firmware.log"
+          done
+      - name: Build or refresh image and test BIOS plus UEFI
+        env:
+          DISTRO: ${{ matrix.distro }}
+          REUSE_IMAGE: ${{ steps.reuse.outputs.reuse }}
+        run: |
           kernel_deb=$(find "$PWD/dist-kernel" -maxdepth 1 -name 'linux-image-*_amd64.deb' -print -quit)
           test -n "$kernel_deb"
+          if [[ "$REUSE_IMAGE" == true ]]; then
+            export REUSE_IMAGE_DIR="$PWD/reused-cloud/$DISTRO"
+          fi
           ./tools/build-cloud-image.sh "$DISTRO" "$kernel_deb"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -179,6 +188,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          IMAGE_RUN_ID: ${{ inputs.image_run_id }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^cloud-amd64-[A-Za-z0-9._-]+$ ]]
@@ -192,8 +202,12 @@ jobs:
             dir="downloaded/cloud-$distro"
             cp "$dir/$distro-server-minhneko-cloud-amd64.img" release-assets/
             cp "$dir/$distro-systemd-source.tar.gz" release-assets/
+            evidence=(manifest.txt image-info.json boot-bios.log boot-uefi.log SHA256SUMS customize.log minhneko-systemd-build)
+            for file in "$dir"/upstream-*.txt "$dir/previous-image-manifest.txt" "$dir/kernel-refresh.log"; do
+              if [[ -f "$file" ]]; then evidence+=("${file##*/}"); fi
+            done
             tar --exclude='minhneko-systemd-build/sources' -czf "release-assets/$distro-build-evidence.tar.gz" -C "$dir" \
-              manifest.txt image-info.json boot-bios.log boot-uefi.log SHA256SUMS upstream-*.txt minhneko-systemd-build
+              "${evidence[@]}"
           done
           cp CLOUD-IMAGES.md release-assets/
           rm -f release-assets/SHA256SUMS
@@ -203,14 +217,22 @@ jobs:
 
           Includes Debian 12 Server, Debian 13 Server, Ubuntu Server 22.04 and Ubuntu Server 24.04. All four downloadable disk files use the .img extension and contain compressed QCOW2, not raw disks. There is no desktop environment. Also includes a custom kernel Debian package, SHA-256 checksums and per-image build/boot evidence.
 
-          systemd and systemctl are rebuilt from each distribution's currently patched source package, retaining distro integration and generic AMD64 compatibility. Corresponding source archives and build manifests are provided. No unspecified bugs are claimed fixed; fixes are the patches already carried by the chosen source package. Journald disk/tmpfs usage is bounded, while SSH, cloud-init, networking and udev remain available. Runtime observations are included, not an unmeasured performance improvement claim.
+          Fresh images rebuild systemd and systemctl from the distribution's patched source package selected at that original build, retaining distro integration and generic AMD64 compatibility. Refreshed images reuse the original distro/systemd build without rebuilding systemd source; the new kernel and cloud preparation are applied and both firmware modes are retested. Corresponding original source archives, systemd build manifests and customize.log are retained. For refreshed images, previous-image-manifest.txt preserves the exact old image provenance and kernel-refresh.log records the refresh; the final manifest identifies the current kernel package version and source commit. Old build provenance is not relabeled as a new systemd build.
 
-          Each image has a 20 GiB virtual disk, keeps the original distribution kernel for recovery, and has the custom kernel installed before download. QEMU/KVM tests verify x86_64, the custom kernel, rebuilt systemd PID1, systemctl start/restart/stop, SSH, udev, journald, DHCP/DNS and cloud-init in BIOS and UEFI modes. These are VM tests, not physical hardware certification.
+          The custom kernel package fixes missing XZ-compressed SquashFS support and enables SquashFS XATTR support, retaining uname 6.18.0-minhneko-cloud. Final cloud preparation fixes the pre-clone machine-id being refilled by virt-customize: /etc/machine-id is empty in the downloadable disk and SSH host keys are generated per instance. Both BIOS and UEFI runtime tests require the XZ SquashFS mount marker MINHNEKO_SQUASHFS_XZ_OK=1. No unspecified bugs are claimed fixed, and no measured speedup is claimed. Distro/systemd fixes remain those already carried by the selected source package. Journald disk/tmpfs usage is bounded, while SSH, cloud-init, networking and udev remain available; runtime observations are included without an unmeasured performance improvement claim.
+
+          Each image has a 20 GiB virtual disk, keeps the original distribution kernel for recovery, and has the custom kernel installed before download. New QEMU/KVM tests verify x86_64, the custom kernel, rebuilt systemd PID1, systemctl start/restart/stop, SSH, udev, journald, DHCP/DNS and cloud-init in BIOS and UEFI modes for fresh and refreshed images alike. These are VM tests, not physical hardware certification.
 
           Supply your own cloud-init user-data and SSH public key. There is no shared password or embedded private key. Secure Boot must be disabled because the custom kernel is unsigned.
 
           See CLOUD-IMAGES.md for usage and the manifests for exact upstream URLs, digests and source commit. These are project builds, not official Debian/Ubuntu releases.
           NOTES
+          if [[ -n "$IMAGE_RUN_ID" ]]; then
+            printf '\nImage reuse candidate run: https://github.com/%s/actions/runs/%s. Only successful matching distro jobs are reused; other distro jobs build fresh. See each image evidence archive for original build provenance and current refresh results.\n' "$GITHUB_REPOSITORY" "$IMAGE_RUN_ID" >> release-notes.md
+            if [[ "$IMAGE_RUN_ID" == 47659008181 ]]; then
+              printf '\nOriginal provenance for that run: Debian 12/13 distro and systemd builds came from run 47655376523; Ubuntu 24.04 was built fresh in run 47659008181. Their old kernel artifact came from run 47649862042. Ubuntu 22.04 failed to mount XZ SquashFS, produced diagnostics but no disk image, and must build fresh. Run 47659008181 did not create a release. These origins are distinct from the current kernel/cloud-preparation refresh and its new BIOS/UEFI results.\n' >> release-notes.md
+            fi
+          fi
           gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Linux 6.18 AMD64 Server cloud images (.img) — Debian & Ubuntu" \
             --notes-file release-notes.md

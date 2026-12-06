@@ -7,6 +7,16 @@ set -euo pipefail
 version="$(dpkg-query -W -f='${Version}' systemd)"
 [[ $version == *+minhneko1* ]] || { echo "Expected rebuilt systemd package, got: $version" >&2; exit 1; }
 systemctl --version
+grep -qx 'CONFIG_SQUASHFS_XZ=y' "/boot/config-$(uname -r)"
+if [[ -d /var/lib/snapd/snaps ]]; then
+    snap_file="$(find /var/lib/snapd/snaps -maxdepth 1 -type f -name '*.snap' -print -quit)"
+    if [[ -n $snap_file ]]; then
+        snap_mount="$(mktemp -d)"
+        timeout 30 mount -t squashfs -o ro,loop "$snap_file" "$snap_mount"
+        umount "$snap_mount"
+        rmdir "$snap_mount"
+    fi
+fi
 systemctl daemon-reload
 # Ubuntu may use SSH socket activation; start the service on the test overlay.
 systemctl start ssh.service
@@ -39,5 +49,7 @@ awk '/VmRSS|VmSize/ {print "PID1_" $0}' /proc/1/status
 systemctl --failed --no-pager || true
 printf '\nMINHNEKO_SYSTEMD_OK=%s\n' "$version"
 printf 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init\n'
+printf 'MINHNEKO_SQUASHFS_XZ_OK=1\n'
+printf 'MINHNEKO_MACHINE_ID=%s\n' "$(cat /etc/machine-id)"
 printf 'MINHNEKO_ARCH=%s\n' "$(uname -m)"
 printf 'MINHNEKO_BOOT_OK=%s\n' "$(uname -r)"

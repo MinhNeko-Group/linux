@@ -27,6 +27,20 @@ esac
 mkdir -p "$out"
 export LIBGUESTFS_BACKEND=direct
 export LIBGUESTFS_MEMSIZE=3072
+reused_image=false
+if [[ -n ${REUSE_IMAGE_DIR:-} ]]; then
+    reused_image=true
+    reuse_dir="$(realpath "$REUSE_IMAGE_DIR")"
+    [[ $reuse_dir != "$(realpath "$out")" ]] || { echo 'Reuse and output directories must differ.' >&2; exit 1; }
+    (cd "$reuse_dir" && sha256sum -c SHA256SUMS)
+    grep -qx 'Status: success' "$reuse_dir/minhneko-systemd-build/manifest.txt"
+    cp -a "$reuse_dir/." "$out/"
+    cp "$reuse_dir/manifest.txt" "$out/previous-image-manifest.txt"
+    expected="$(awk -v key="Base-image-$sum_cmd:" '$1 == key {print $2}' "$reuse_dir/manifest.txt")"
+    [[ -n $expected ]] || { echo 'Missing original upstream digest.' >&2; exit 1; }
+    test -s "$out/$distro-systemd-source.tar.gz"
+    qemu-img convert -f qcow2 -O qcow2 "$reuse_dir/$distro-server-minhneko-cloud-amd64.img" "$work/custom.qcow2"
+else
 # HTTPS plus upstream digest verification; do not label this a GPG verification.
 curl -fsSL --retry 3 "$base_url/$sums" -o "$work/$sums"
 curl -fL --retry 3 "$base_url/$base_name" -o "$work/base.qcow2"
@@ -38,6 +52,7 @@ rootdev="$(guestfish --ro -a "$work/base.qcow2" run : inspect-os)"
 [[ $rootdev == /dev/* && $rootdev != *$'\n'* ]] || { echo "Unexpected root: $rootdev" >&2; exit 1; }
 qemu-img create -f qcow2 "$work/custom.qcow2" 20G
 virt-resize --expand "$rootdev" "$work/base.qcow2" "$work/custom.qcow2"
+fi
 cat > "$work/install.sh" <<'INSTALL'
 #!/bin/bash
 set -euxo pipefail
@@ -98,7 +113,7 @@ if [[ $ID == ubuntu ]]; then
     # These commands target only the guest disk. Secure Boot is intentionally off.
     grub-install --target=i386-pc --boot-directory=/boot --recheck /dev/sda
     grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot \
-        --removable --no-nvram --recheck --force
+        --removable --no-nvram --recheck --no-uefi-secure-boot --force
 fi
 update-grub
 rm -f /tmp/custom-linux-image.deb
@@ -110,6 +125,32 @@ truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
 ln -s /etc/machine-id /var/lib/dbus/machine-id
 INSTALL
+if [[ $reused_image == true ]]; then
+    cat > "$work/refresh.sh" <<'REFRESH'
+#!/bin/bash
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+# Same package dependencies as the original custom kernel; preserve rebuilt systemd.
+dpkg -i /tmp/custom-linux-image.deb
+install -D -m 0755 /tmp/cloud-systemd-selftest.sh /usr/local/libexec/minhneko-cloud-selftest
+update-initramfs -u -k all
+update-grub
+rm -f /tmp/custom-linux-image.deb /tmp/cloud-systemd-selftest.sh
+cloud-init clean --logs --seed
+rm -f /etc/ssh/ssh_host_*
+rm -f /var/lib/dbus/machine-id
+ln -s /etc/machine-id /var/lib/dbus/machine-id
+REFRESH
+    virt-customize -v -x -a "$work/custom.qcow2" --no-network \
+        --upload "$kernel_deb:/tmp/custom-linux-image.deb" \
+        --upload "$work/refresh.sh:/tmp/refresh-cloud-kernel.sh" \
+        --upload "$repo_dir/tools/cloud-systemd-selftest.sh:/tmp/cloud-systemd-selftest.sh" \
+        --run-command 'bash /tmp/refresh-cloud-kernel.sh' --delete /tmp/refresh-cloud-kernel.sh \
+        > "$out/kernel-refresh.log" 2>&1 || {
+            tail -150 "$out/kernel-refresh.log"
+            exit 1
+        }
+else
 virt-customize -v -x -a "$work/custom.qcow2" --network \
     --upload "$kernel_deb:/tmp/custom-linux-image.deb" \
     --upload "$work/install.sh:/tmp/install-cloud-kernel.sh" \
@@ -122,8 +163,14 @@ virt-customize -v -x -a "$work/custom.qcow2" --network \
     }
 virt-copy-out -a "$work/custom.qcow2" /var/lib/minhneko-systemd-build "$out"
 tar -czf "$out/$distro-systemd-source.tar.gz" -C "$out/minhneko-systemd-build" sources
+fi
 # Source is available separately on the release; do not fill the runtime disk with build artifacts.
-virt-customize -a "$work/custom.qcow2" --no-network --delete /var/lib/minhneko-systemd-build/sources
+virt-customize -a "$work/custom.qcow2" --no-network \
+    --delete /var/lib/minhneko-systemd-build/sources --truncate /etc/machine-id
+[[ $(guestfish --ro -a "$work/custom.qcow2" -i filesize /etc/machine-id) == 0 ]] || {
+    echo 'Cloud image must have an empty machine-id before cloning.' >&2
+    exit 1
+}
 virt-sparsify --in-place "$work/custom.qcow2"
 # Test a disposable overlay: no test users, keys, instance IDs or logs enter the release disk.
 [[ -c /dev/kvm ]] || { echo 'KVM required for release boot tests.' >&2; exit 1; }
@@ -162,7 +209,14 @@ for firmware in bios uefi; do
     grep -F 'MINHNEKO_ARCH=x86_64' "$work/boot-$firmware.log"
     grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "$work/boot-$firmware.log"
     grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "$work/boot-$firmware.log"
+    grep -F 'MINHNEKO_SQUASHFS_XZ_OK=1' "$work/boot-$firmware.log"
 done
+bios_id="$(sed -n 's/^MINHNEKO_MACHINE_ID=\([0-9a-f]\{32\}\).*/\1/p' "$work/boot-bios.log")"
+uefi_id="$(sed -n 's/^MINHNEKO_MACHINE_ID=\([0-9a-f]\{32\}\).*/\1/p' "$work/boot-uefi.log")"
+[[ -n $bios_id && -n $uefi_id && $bios_id != "$uefi_id" ]] || {
+    echo 'Clone identity test failed: BIOS/UEFI overlays must generate distinct machine IDs.' >&2
+    exit 1
+}
 final="$out/$distro-server-minhneko-cloud-amd64.img"
 # The .img filename intentionally contains QCOW2, not a raw disk.
 qemu-img convert -p -c -f qcow2 -O qcow2 "$work/custom.qcow2" "$final"
@@ -179,7 +233,9 @@ Disk-format: qcow2 (not raw)
 Architecture: amd64 / x86_64
 Kernel: $kernel_release
 Kernel-package: $pkg
+Kernel-package-version: $(dpkg-deb -f "$kernel_deb" Version)
 Source-commit: $(git -C "$repo_dir" rev-parse HEAD)
+Reused-tested-image: $reused_image; original provenance retained in previous-image-manifest.txt when true
 Systemd: rebuilt distro-patched source package; systemctl included, see systemd evidence
 Optimizations: generic distro build flags; bounded journald 128M disk / 32M runtime
 Performance: boot and PID1 memory observations recorded; no speedup claimed without baseline
@@ -188,6 +244,7 @@ Base-image-$sum_cmd: $expected
 Virtual-disk-size: 20 GiB
 Default-user: $default_user
 Login: cloud-init SSH public key required; no fixed credentials
+Cloud-identity: empty /etc/machine-id; SSH host keys generated per instance
 Boot-tests: QEMU/KVM BIOS and UEFI; kernel, systemd PID1, systemctl service lifecycle, udev, journald, SSH, DHCP/DNS and cloud-init
 Secure-Boot: unsupported; custom kernel is unsigned
 EOF
