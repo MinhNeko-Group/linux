@@ -69,8 +69,12 @@ truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
 ln -s /etc/machine-id /var/lib/dbus/machine-id
 INSTALL
-virt-customize -a "$work/custom.qcow2" --network \
-    --upload "$kernel_deb:/tmp/custom-linux-image.deb" --run "$work/install.sh"
+virt-customize -v -x -a "$work/custom.qcow2" --network \
+    --upload "$kernel_deb:/tmp/custom-linux-image.deb" --run "$work/install.sh" \
+    > "$out/customize.log" 2>&1 || {
+        tail -150 "$out/customize.log"
+        exit 1
+    }
 # Test a disposable overlay: no test users, keys, instance IDs or logs enter the release disk.
 [[ -c /dev/kvm ]] || { echo 'KVM required for release boot tests.' >&2; exit 1; }
 cat > "$work/user-data" <<EOF

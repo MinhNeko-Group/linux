@@ -92,6 +92,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf
+          # libguestfs auto-selects passt when installed; its sandbox fails on this runner.
+          # Without this optional package it uses QEMU's SLIRP user-mode network.
+          sudo apt-get remove -y passt
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
           # Ubuntu kernel files are root-readable by default; supermin is unprivileged.
