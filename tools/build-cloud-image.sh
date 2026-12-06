@@ -14,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 pkg="$(dpkg-deb -f "$kernel_deb" Package)"
 [[ $pkg == linux-image-* ]] || exit 1
 kernel_release="${pkg#linux-image-}"
-for tool in curl qemu-img virt-resize virt-customize virt-copy-out virt-sparsify guestfish cloud-localds qemu-system-x86_64; do
+for tool in curl qemu-img virt-resize virt-customize virt-copy-out virt-sparsify guestfish genisoimage qemu-system-x86_64; do
     command -v "$tool" >/dev/null || { echo "Missing: $tool" >&2; exit 1; }
 done
 case "$distro" in
@@ -190,7 +190,7 @@ power_state:
   condition: true
 EOF
 printf 'instance-id: minhneko-test-%s\nlocal-hostname: cloud-test\n' "$distro" > "$work/meta-data"
-cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
+bash "$repo_dir/tools/create-qemu-seed-iso.sh" "$work/seed.iso" "$work/user-data" "$work/meta-data"
 for firmware in bios uefi; do
     overlay="$work/test-$firmware.qcow2"
     qemu-img create -f qcow2 -F qcow2 -b "$work/custom.qcow2" "$overlay"
@@ -203,7 +203,7 @@ for firmware in bios uefi; do
     timeout 480 qemu-system-x86_64 -machine q35 -accel kvm -cpu host -m 2048 -smp 2 \
         -display none -monitor none -serial "file:$work/boot-$firmware.log" -no-reboot \
         -drive "if=virtio,format=qcow2,file=$overlay" \
-        -drive "if=virtio,format=raw,file=$work/seed.img" \
+        -drive "if=virtio,format=raw,file=$work/seed.iso,readonly=on" \
         -netdev user,id=net0 -device virtio-net-pci,netdev=net0 "${firmware_args[@]}"
     status=$?
     set -e

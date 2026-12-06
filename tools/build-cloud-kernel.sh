@@ -40,12 +40,12 @@ export KBUILD_DEBARCH=amd64 KCONFIG_CONFIG=.config
 export LOCALVERSION=''
 export RUSTUP_TOOLCHAIN=1.82.0 RUSTC=rustc HOSTRUSTC=rustc RUSTDOC=rustdoc
 export BINDGEN="${BINDGEN:-bindgen}" LIBCLANG_PATH=/usr/lib/llvm-19/lib
-export KDEB_PKGVERSION=6.18.0-minhneko.cloud.2 KDEB_CHANGELOG_DIST=noble
+export KDEB_PKGVERSION=6.18.0-minhneko.qemu.1 KDEB_CHANGELOG_DIST=noble
 # Clang 19 reports AMD DML2's 2056-byte frame against CONFIG_FRAME_WARN=2048.
 # Keep that warning visible and retain the driver; all other WERROR checks stay.
 export KCFLAGS="${KCFLAGS:-} -Wno-error=frame-larger-than"
 export KDEB_SOURCENAME=linux-upstream
-expected_release=6.18.0-minhneko-cloud
+expected_release=6.18.0-qemu
 
 for tool in make git nproc bc bison flex perl python3 rsync depmod cpio \
     pkg-config dpkg-buildpackage dpkg-deb dpkg-architecture dpkg-parsechangelog \
@@ -77,7 +77,7 @@ export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T 
 export KBUILD_BUILD_USER=minhneko KBUILD_BUILD_HOST=cloud-builder
 # debian/rules derives its banner build number from the Debian revision; use
 # that same deterministic value rather than an incrementing .version counter.
-export KBUILD_BUILD_VERSION=minhneko.cloud.2
+export KBUILD_BUILD_VERSION=minhneko.qemu.1
 # These profiles skip both debug packaging (without losing BTF) and external
 # module headers, since only the image package is needed for the cloud image.
 export DEB_BUILD_PROFILES='pkg.linux-upstream.nokerneldbg pkg.linux-upstream.nokernelheaders'
@@ -115,7 +115,7 @@ make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 rustavailable
 # Do not replace .config with a defconfig or apply broad driver/debug changes.
 # Built-in virtio PCI, disk and network drivers allow boot without depending
 # on a distro initramfs containing the right modules. Also support virtio-scsi.
-scripts/config --file .config --set-str LOCALVERSION -minhneko-cloud \
+scripts/config --file .config --set-str LOCALVERSION -qemu \
     --disable LOCALVERSION_AUTO --enable RUST
 cloud_symbols=(
     X86_64 BLOCK PCI VIRTIO_MENU VIRTIO VIRTIO_PCI VIRTIO_PCI_LEGACY
@@ -133,7 +133,7 @@ make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 olddefconfig
 validate_config() {
     grep -qx 'CONFIG_RUST=y' .config ||
         fail "Kconfig removed Rust support; fix toolchain/dependencies instead of disabling Rust."
-    grep -qx 'CONFIG_LOCALVERSION="-minhneko-cloud"' .config || fail "Unexpected CONFIG_LOCALVERSION."
+    grep -qx 'CONFIG_LOCALVERSION="-qemu"' .config || fail "Unexpected CONFIG_LOCALVERSION."
     grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || fail "LOCALVERSION_AUTO must be disabled."
     for symbol in "${cloud_symbols[@]}"; do
         grep -qx "CONFIG_${symbol}=y" .config || fail "Required built-in CONFIG_${symbol} did not survive olddefconfig."

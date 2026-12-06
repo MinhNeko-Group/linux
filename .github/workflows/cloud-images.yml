@@ -6,7 +6,7 @@ on:
       release_tag:
         description: New release tag (existing releases will not be overwritten)
         required: true
-        default: cloud-amd64-6.18-20261206
+        default: cloud-amd64-6.18-qemu-20261207
         type: string
       kernel_run_id:
         description: Optional successful kernel artifact run ID; kernel source must match
@@ -114,7 +114,7 @@ jobs:
       - name: Install native image build and boot-test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf \
+          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils genisoimage ovmf \
             isc-dhcp-client dhcpcd-base
           # libguestfs auto-selects passt when installed; its sandbox fails on this runner.
           # Without this optional package it uses QEMU's SLIRP user-mode network.
@@ -147,10 +147,10 @@ jobs:
           test -s "$DISTRO-systemd-source.tar.gz"
           tar -tzf "$DISTRO-systemd-source.tar.gz" >/dev/null
           grep -qx "Distribution: $DISTRO" manifest.txt
-          grep -qx 'Kernel: 6.18.0-minhneko-cloud' manifest.txt
+          grep -qx 'Kernel: 6.18.0-qemu' manifest.txt
           grep -qx 'Status: success' minhneko-systemd-build/manifest.txt
           for firmware in bios uefi; do
-            grep -F 'MINHNEKO_BOOT_OK=6.18.0-minhneko-cloud' "boot-$firmware.log"
+            grep -F 'MINHNEKO_BOOT_OK=6.18.0-qemu' "boot-$firmware.log"
             grep -F 'MINHNEKO_ARCH=x86_64' "boot-$firmware.log"
             grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "boot-$firmware.log"
             grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "boot-$firmware.log"
@@ -210,6 +210,7 @@ jobs:
               "${evidence[@]}"
           done
           cp CLOUD-IMAGES.md release-assets/
+          cp tools/create-qemu-seed-iso.sh release-assets/
           rm -f release-assets/SHA256SUMS
           (cd release-assets && sha256sum -- * > SHA256SUMS)
           cat > release-notes.md <<'NOTES'
@@ -219,13 +220,13 @@ jobs:
 
           Fresh images rebuild systemd and systemctl from the distribution's patched source package selected at that original build, retaining distro integration and generic AMD64 compatibility. Refreshed images reuse the original distro/systemd build without rebuilding systemd source; the new kernel and cloud preparation are applied and both firmware modes are retested. Corresponding original source archives, systemd build manifests and customize.log are retained. For refreshed images, previous-image-manifest.txt preserves the exact old image provenance and kernel-refresh.log records the refresh; the final manifest identifies the current kernel package version and source commit. Old build provenance is not relabeled as a new systemd build.
 
-          The custom kernel package fixes missing XZ-compressed SquashFS support and enables SquashFS XATTR support, retaining uname 6.18.0-minhneko-cloud. Final cloud preparation fixes the pre-clone machine-id being refilled by virt-customize: /etc/machine-id is empty in the downloadable disk and SSH host keys are generated per instance. Both BIOS and UEFI runtime tests require the XZ SquashFS mount marker MINHNEKO_SQUASHFS_XZ_OK=1. No unspecified bugs are claimed fixed, and no measured speedup is claimed. Distro/systemd fixes remain those already carried by the selected source package. Journald disk/tmpfs usage is bounded, while SSH, cloud-init, networking and udev remain available; runtime observations are included without an unmeasured performance improvement claim.
+          The custom QEMU-targeted kernel release string is 6.18.0-qemu. Its package fixes missing XZ-compressed SquashFS support and enables SquashFS XATTR support. Final cloud preparation fixes the pre-clone machine-id being refilled by virt-customize: /etc/machine-id is empty in the downloadable disk and SSH host keys are generated per instance. Both BIOS and UEFI runtime tests require the XZ SquashFS mount marker MINHNEKO_SQUASHFS_XZ_OK=1. No unspecified bugs are claimed fixed, and no measured speedup is claimed. Distro/systemd fixes remain those already carried by the selected source package. Journald disk/tmpfs usage is bounded, while SSH, cloud-init, networking and udev remain available; runtime observations are included without an unmeasured performance improvement claim.
 
-          Each image has a 20 GiB virtual disk, keeps the original distribution kernel for recovery, and has the custom kernel installed before download. New QEMU/KVM tests verify x86_64, the custom kernel, rebuilt systemd PID1, systemctl start/restart/stop, SSH, udev, journald, DHCP/DNS and cloud-init in BIOS and UEFI modes for fresh and refreshed images alike. These are VM tests, not physical hardware certification.
+          Each image has a 20 GiB virtual disk, keeps the original distribution kernel for recovery, and has the custom kernel installed before download. QEMU/KVM tests verify x86_64, uname -r 6.18.0-qemu, rebuilt systemd PID1, systemctl start/restart/stop, SSH, udev, journald, DHCP/DNS and cloud-init in BIOS and UEFI modes. These are VM tests, not physical hardware certification.
 
           Supply your own cloud-init user-data and SSH public key. There is no shared password or embedded private key. Secure Boot must be disabled because the custom kernel is unsigned.
 
-          See CLOUD-IMAGES.md for usage and the manifests for exact upstream URLs, digests and source commit. These are project builds, not official Debian/Ubuntu releases.
+          See CLOUD-IMAGES.md and create-qemu-seed-iso.sh for QEMU usage and a per-instance NoCloud seed ISO. The manifests record upstream URLs, digests and source commit. These are project builds, not official Debian/Ubuntu releases.
           NOTES
           if [[ -n "$IMAGE_RUN_ID" ]]; then
             printf '\nImage reuse candidate run: https://github.com/%s/actions/runs/%s. Only successful matching distro jobs are reused; other distro jobs build fresh. See each image evidence archive for original build provenance and current refresh results.\n' "$GITHUB_REPOSITORY" "$IMAGE_RUN_ID" >> release-notes.md
@@ -234,5 +235,5 @@ jobs:
             fi
           fi
           gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Linux 6.18 AMD64 Server cloud images (.img) — Debian & Ubuntu" \
+            --target "$GITHUB_SHA" --title "Linux 6.18 QEMU AMD64 Server cloud images (.img) — Debian & Ubuntu" \
             --notes-file release-notes.md
