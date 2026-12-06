@@ -1,24 +1,42 @@
-# Linux v6.18 — MinhNeko-Group build config
+# Linux 6.18 — AMD64 cho Debian/Ubuntu
 
-This repository contains the Linux kernel source snapshot at tag `v6.18` (upstream commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) and the `.config` used for an AArch64 build in the Manus sandbox.
+Repository chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) cùng `.config` dành cho máy PC/server phổ thông dùng **AMD64/x86_64**.
 
-## Build target and verification
+## Hệ điều hành mục tiêu
 
-- Architecture: AArch64 (`arm64`), generic kernel configuration based on `defconfig`
-- Configuration: `.config` (Rust support enabled)
-- Toolchain used for the successful build: Clang/LLVM 18, Rust 1.82.0, bindgen 0.69.5
-- Verified targets: `Image` and `modules`
+Cấu hình hướng tới user space x86_64 của:
 
-Typical build command, after installing the kernel build dependencies and a compatible Rust toolchain:
+- Debian 12 (Bookworm) và Debian 13 (Trixie)
+- Ubuntu 22.04 LTS (Jammy) và Ubuntu 24.04 LTS (Noble)
+
+Đây là cấu hình kernel chung, không gắn với một model bo mạch hoặc máy cụ thể. Tương thích user space không đồng nghĩa mọi thiết bị phần cứng đều có driver phù hợp.
+
+## Cấu hình
+
+`.config` được tạo từ `x86_64_defconfig` và tinh gọn theo hướng dùng module cho nhiều thành phần phần cứng/phần mềm tùy chọn, nhưng vẫn giữ hỗ trợ rộng cho distro:
+
+- Boot/initramfs, UEFI, ACPI và PCI
+- ext4, VFAT; Btrfs, XFS, F2FS, OverlayFS và NFS dưới dạng module
+- NVMe, SATA/AHCI, SCSI, VirtIO, Intel E1000e, Intel Wi-Fi và đồ họa Intel/AMD
+- Kernel modules, namespaces, cgroups, seccomp và BPF cho workload/container phổ biến
+- Rust trong kernel được bật
+
+Không dùng `localmodconfig` theo thiết bị sandbox vì như vậy sẽ loại nhầm driver cần cho các máy đích khác. Tối ưu theo một máy cụ thể cần biết mainboard/CPU, GPU, Wi-Fi, storage và thiết bị ngoại vi.
+
+## Cross-build đã kiểm chứng
+
+Build được thực hiện trong sandbox AArch64 bằng cross-toolchain x86_64, Clang/LLVM 18, Rust 1.82.0, `rust-src` và bindgen 0.69.5. Các mục tiêu `bzImage` và `modules` hoàn tất; ELF được xác nhận là x86-64.
 
 ```sh
-RUSTUP_TOOLCHAIN=1.82.0 make LLVM=1 -j"$(nproc)" Image modules
+RUSTUP_TOOLCHAIN=1.82.0 \
+PATH="/usr/local/cargo/bin:$PATH" \
+make ARCH=x86_64 CROSS_COMPILE=x86_64-linux-gnu- LLVM=1 -j"$(nproc)" bzImage modules
 ```
 
-The generated kernel image and modules are not committed; they are build artifacts and are specific to the build environment.
+Ảnh kernel và modules đã build không được commit vào repository.
 
-## Important compatibility warning
+## Giới hạn và cảnh báo
 
-This configuration was generated for a generic AArch64 sandbox, not for a specific phone, board, server, or other physical machine. A successful compile does not prove that the kernel can boot or that its drivers match another device. Do not install or boot it on a device unless you have verified its SoC, device tree, boot chain, storage, and recovery procedure; a mismatched kernel can make a device unbootable.
+Cross-build thành công chỉ xác nhận quá trình biên dịch; **chưa xác nhận boot hoặc kiểm thử trên Debian/Ubuntu thật hay phần cứng AMD64 cụ thể**. Trước khi cài kernel lên máy, cần kiểm tra driver, initramfs, firmware, cấu hình bootloader và có phương án khôi phục. Không thay kernel đang chạy nếu chưa có console/recovery phù hợp.
 
-Linux kernel source is licensed under `GPL-2.0-only`; see `COPYING` and individual source-file headers.
+Mã nguồn kernel tuân theo `GPL-2.0-only`; xem `COPYING` và header của từng file.
