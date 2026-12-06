@@ -42,6 +42,23 @@ cat > "$work/install.sh" <<'INSTALL'
 #!/bin/bash
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
+# The Ubuntu libguestfs appliance may have a dangling resolv.conf symlink.
+# Use QEMU SLIRP's DNS only for this build command; the guest's original
+# resolver is restored by this trap and by libguestfs's command wrapper.
+resolver_backup="$(mktemp -d /tmp/minhneko-resolver.XXXXXX)"
+had_resolver=0
+if [[ -e /etc/resolv.conf || -L /etc/resolv.conf ]]; then
+    mv /etc/resolv.conf "$resolver_backup/resolv.conf"
+    had_resolver=1
+fi
+restore_resolver() {
+    rm -f /etc/resolv.conf
+    if [[ $had_resolver == 1 ]]; then mv "$resolver_backup/resolv.conf" /etc/resolv.conf; fi
+    rmdir "$resolver_backup"
+}
+trap restore_resolver EXIT
+printf 'nameserver 169.254.2.3\noptions timeout:3 attempts:3\n' > /etc/resolv.conf
+getent ahostsv4 deb.debian.org
 printf '%s\n' virtio virtio_pci virtio_ring virtio_blk virtio_net virtio_scsi >> /etc/initramfs-tools/modules
 apt-get update
 apt-get install -y --no-install-recommends /tmp/custom-linux-image.deb cloud-init openssh-server
