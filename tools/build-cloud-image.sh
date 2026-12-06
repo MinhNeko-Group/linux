@@ -70,7 +70,9 @@ rm -f /var/lib/dbus/machine-id
 ln -s /etc/machine-id /var/lib/dbus/machine-id
 INSTALL
 virt-customize -v -x -a "$work/custom.qcow2" --network \
-    --upload "$kernel_deb:/tmp/custom-linux-image.deb" --run "$work/install.sh" \
+    --upload "$kernel_deb:/tmp/custom-linux-image.deb" \
+    --upload "$work/install.sh:/tmp/install-cloud-kernel.sh" \
+    --run-command 'bash /tmp/install-cloud-kernel.sh' --delete /tmp/install-cloud-kernel.sh \
     > "$out/customize.log" 2>&1 || {
         tail -150 "$out/customize.log"
         exit 1
