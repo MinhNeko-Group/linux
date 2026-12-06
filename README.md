@@ -1,8 +1,8 @@
-# Linux 6.18 cho Ubuntu Server 24.04 LTS — AMD64
+# Linux 6.18 — Debian và Ubuntu cloud images AMD64
 
-Repository này chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) và `.config` dành cho máy PC/server phổ thông dùng **AMD64/x86_64**. Image thử nghiệm của dự án lấy **Ubuntu Server 24.04 LTS AMD64** làm hệ điều hành nền và cài kernel custom được đóng gói từ source trong repo.
+Repository này chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) và `.config` dành cho máy PC/server phổ thông dùng **AMD64/x86_64**. Workflow `Build AMD64 cloud images` build kernel custom và bốn image riêng cho Debian 12, Debian 13, Ubuntu 22.04 và Ubuntu 24.04.
 
-Đây không phải phép ghép các hệ điều hành: Debian 12/13 và Ubuntu 22.04 không được đưa vào image. Image QEMU tái tạo bằng script bên dưới chỉ nhắm Ubuntu 24.04. Kernel generic x86_64 có thể phù hợp với user space khác, nhưng dự án không build hay kiểm thử các image đó.
+Đây là bốn image riêng biệt, không phải phép ghép các hệ điều hành. Xem [CLOUD-IMAGES.md](CLOUD-IMAGES.md) để build, tải release, xác minh checksum và cấu hình SSH bằng cloud-init. Workflow chỉ phát hành khi cả bốn image vượt qua boot-test QEMU/KVM BIOS và UEFI. Helper Ubuntu 24.04 thử nghiệm cũ bên dưới vẫn được giữ, nhưng không dùng cho release bốn distro.
 
 ## Cấu hình kernel
 
@@ -33,7 +33,7 @@ Sau đó chạy helper:
 
 Script build `bindeb-pkg` từ `.config`, tạo package AMD64 đặt cạnh thư mục source. Ubuntu 24.04 không cung cấp riêng `debhelper-compat (= 12)`, phiên bản mà metadata upstream sinh ra yêu cầu; helper bỏ qua riêng cổng kiểm tra phiên bản dependency của `dpkg-buildpackage`, không bỏ qua các dependency cần thiết ở lệnh cài đặt phía trên. Có thể đổi số luồng bằng `JOBS=4` và version package bằng `KDEB_PKGVERSION=...`.
 
-## Tạo Ubuntu 24.04 QEMU image
+## Helper Ubuntu 24.04 QEMU thử nghiệm cũ
 
 Cần có `qemu-utils`, `libguestfs-tools`, `curl`, `sha256sum` và `openssh-client`. Đưa đường dẫn package kernel vừa tạo làm đối số:
 

@@ -1,0 +1,127 @@
+name: Build AMD64 cloud images
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: New release tag (existing releases will not be overwritten)
+        required: true
+        default: cloud-amd64-6.18-20261206
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-images-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev \
+            build-essential debhelper dpkg-dev rsync libdw-dev libelf-dev libssl-dev bc bison flex \
+            kmod fakeroot cpio pkg-config python3 zstd xz-utils
+          rustup toolchain install 1.82.0 --profile minimal --component rust-src
+          cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build custom AMD64 kernel package
+        env:
+          RUSTUP_TOOLCHAIN: 1.82.0
+          LIBCLANG_PATH: /usr/lib/llvm-19/lib
+          LLVM: '-19'
+        run: ./tools/build-cloud-kernel.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-amd64
+          path: dist-kernel/
+          retention-days: 7
+          if-no-files-found: error
+
+  images:
+    needs: kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian-12, debian-13, ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-amd64
+          path: dist-kernel
+      - name: Install native image build and boot-test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils ovmf
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - name: Build image and test BIOS plus UEFI
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          kernel_deb=$(find "$PWD/dist-kernel" -maxdepth 1 -name 'linux-image-*_amd64.deb' -print -quit)
+          test -n "$kernel_deb"
+          ./tools/build-cloud-image.sh "$DISTRO" "$kernel_deb"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-${{ matrix.distro }}
+          path: dist-cloud/${{ matrix.distro }}/
+          retention-days: 7
+          if-no-files-found: warn
+
+  release:
+    needs: [kernel, images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+      - name: Prepare assets and publish a new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^cloud-amd64-[A-Za-z0-9._-]+$ ]]
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing release' >&2
+            exit 1
+          fi
+          mkdir release-assets
+          cp downloaded/kernel-amd64/* release-assets/
+          for distro in debian-12 debian-13 ubuntu-22.04 ubuntu-24.04; do
+            dir="downloaded/cloud-$distro"
+            cp "$dir/$distro-minhneko-cloud-amd64.qcow2" release-assets/
+            tar -czf "release-assets/$distro-build-evidence.tar.gz" -C "$dir" \
+              manifest.txt image-info.json boot-bios.log boot-uefi.log SHA256SUMS upstream-*.txt
+          done
+          cp CLOUD-IMAGES.md release-assets/
+          rm -f release-assets/SHA256SUMS
+          (cd release-assets && sha256sum -- * > SHA256SUMS)
+          cat > release-notes.md <<'NOTES'
+          AMD64 cloud images built from the Linux 6.18 source and configuration in this tag.
+
+          Includes Debian 12, Debian 13, Ubuntu 22.04 and Ubuntu 24.04 QCOW2 images, a custom kernel Debian package, SHA-256 checksums and per-image build/boot evidence.
+
+          Each image has a 20 GiB virtual disk, keeps the original distribution kernel for recovery, and has the custom kernel installed before download. QEMU/KVM boot tests verify x86_64 and the custom kernel in both BIOS and UEFI modes. These are VM tests, not physical hardware certification.
+
+          Supply your own cloud-init user-data and SSH public key. There is no shared password or embedded private key. Secure Boot must be disabled because the custom kernel is unsigned.
+
+          See CLOUD-IMAGES.md for usage and the manifests for exact upstream URLs, digests and source commit. These are project builds, not official Debian/Ubuntu releases.
+          NOTES
+          gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Linux 6.18 AMD64 cloud images — Debian & Ubuntu" \
+            --notes-file release-notes.md

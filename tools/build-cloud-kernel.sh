@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Build this repository's Rust-enabled kernel on an Ubuntu 24.04 x86_64 runner.
+# This script never installs packages or downloads toolchains. Workflow setup:
+#   sudo apt-get update
+#   sudo apt-get install -y --no-install-recommends build-essential bc bison flex \
+#     libssl-dev libelf-dev libdw-dev python3 rsync kmod cpio debhelper dpkg-dev \
+#     fakeroot pkg-config clang-19 lld-19 llvm-19 libclang-19-dev zstd xz-utils
+#   rustup toolchain install 1.82.0 --profile minimal --component rust-src
+#   cargo +1.82.0 install --locked --force --version 0.69.5 bindgen-cli
+#   echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+# LLVM 19 packages must already be available from the runner's configured apt
+# repositories. If enabling BTF in the input config, also install dwarves.
+# Usage: JOBS=4 tools/build-cloud-kernel.sh (defaults to nproc).
+# Builds in-tree: .config is minimally adjusted and retained as the build config.
+# dist-kernel/kernel.config is deliberately non-hidden so artifact upload includes it.
+set -euo pipefail
+
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[cloud-kernel] %s\n' "$*"; }
+
+[[ $# -eq 0 ]] || fail "No positional arguments supported; use JOBS to limit concurrency."
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_dir"
+[[ "$(uname -m)" == x86_64 ]] || fail "Native x86_64 host required."
+[[ -z "${KBUILD_OUTPUT:-}" && -z "${KBUILD_EXTMOD:-}" ]] ||
+    fail "Unset KBUILD_OUTPUT and KBUILD_EXTMOD; this helper builds in-tree."
+[[ "${KCONFIG_CONFIG:-.config}" == .config ]] || fail "The input configuration must be repo/.config."
+[[ -f .config ]] || fail "Missing repository .config."
+grep -qx 'CONFIG_RUST=y' .config || fail "Input .config must retain CONFIG_RUST=y."
+[[ -f tools/build-kernel-deb.sh ]] || fail "Missing existing Debian kernel build helper."
+
+export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+jobs="${JOBS:-$(nproc)}"
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || fail "JOBS must be a positive integer."
+export JOBS="$jobs" ARCH=x86_64 CROSS_COMPILE='' LLVM=-19 LLVM_IAS=1
+export KBUILD_DEBARCH=amd64 KCONFIG_CONFIG=.config
+# CONFIG_LOCALVERSION supplies the suffix. Explicitly empty LOCALVERSION also
+# suppresses setlocalversion's automatic '+' on untagged or shallow checkouts.
+export LOCALVERSION=''
+export RUSTUP_TOOLCHAIN=1.82.0 RUSTC=rustc HOSTRUSTC=rustc RUSTDOC=rustdoc
+export BINDGEN="${BINDGEN:-bindgen}" LIBCLANG_PATH=/usr/lib/llvm-19/lib
+export KDEB_PKGVERSION=6.18.0-minhneko.cloud.1 KDEB_CHANGELOG_DIST=noble
+export KDEB_SOURCENAME=linux-upstream
+expected_release=6.18.0-minhneko-cloud
+
+for tool in make git nproc bc bison flex perl python3 rsync depmod cpio \
+    pkg-config dpkg-buildpackage dpkg-deb dpkg-architecture dpkg-parsechangelog \
+    dh dh_listpackages fakeroot clang-19 clang++-19 ld.lld-19 llvm-ar-19 \
+    llvm-nm-19 llvm-objcopy-19 llvm-objdump-19 llvm-readelf-19 llvm-strip-19 \
+    rustup rustc rustdoc "$BINDGEN" sha256sum gzip xz zstd; do
+    command -v "$tool" >/dev/null || fail "Missing build tool: $tool (see setup at the top of this script)."
+done
+# Check before invoking rustc: rustup must not auto-fetch an absent toolchain.
+rustup toolchain list | grep -Eq '^1\.82\.0(-|[[:space:]]|$)' ||
+    fail "Install Rust 1.82.0 with rust-src in the workflow before running this script."
+rustc_version="$(rustc --version)"
+[[ "$rustc_version" == 'rustc 1.82.0 '* ]] || fail "Expected Rust 1.82.0; found $rustc_version."
+bindgen_version="$("$BINDGEN" --version)"
+[[ "$bindgen_version" == 'bindgen 0.69.5' ]] ||
+    fail "Expected pinned bindgen 0.69.5; found $bindgen_version."
+[[ -e "$LIBCLANG_PATH/libclang.so" || -e "$LIBCLANG_PATH/libclang-19.so" ]] ||
+    fail "Missing LLVM 19 libclang development library under $LIBCLANG_PATH."
+export RUST_LIB_SRC="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+[[ -f "$RUST_LIB_SRC/core/src/lib.rs" ]] || fail "Rust 1.82.0 rust-src component is missing."
+
+source_sha="$(git rev-parse --verify HEAD)"
+source_dirty=false
+[[ -z "$(git status --porcelain --untracked-files=normal)" ]] || source_dirty=true
+input_config_sha256="$(sha256sum .config | cut -d ' ' -f1)"
+export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$source_sha")"
+export TZ=UTC LC_ALL=C
+export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T UTC %Y')"
+export KBUILD_BUILD_USER=minhneko KBUILD_BUILD_HOST=cloud-builder
+# debian/rules derives its banner build number from the Debian revision; use
+# that same deterministic value rather than an incrementing .version counter.
+export KBUILD_BUILD_VERSION=minhneko.cloud.1
+# These profiles skip both debug packaging (without losing BTF) and external
+# module headers, since only the image package is needed for the cloud image.
+export DEB_BUILD_PROFILES='pkg.linux-upstream.nokerneldbg pkg.linux-upstream.nokernelheaders'
+export DPKG_FLAGS='-Ppkg.linux-upstream.nokerneldbg,pkg.linux-upstream.nokernelheaders'
+export DEB_BUILD_OPTIONS="parallel=$jobs"
+
+# mkdebian otherwise timestamps its changelog with the current wall clock,
+# even when SOURCE_DATE_EPOCH is set. Scope a date shim to this build process.
+wrapper_dir="$(mktemp -d)"
+trap 'rm -rf "$wrapper_dir"' EXIT
+cat > "$wrapper_dir/date" <<'DATE_WRAPPER'
+#!/bin/sh
+if [ "$#" -eq 1 ] && [ "$1" = -R ]; then
+    exec /usr/bin/date -u -d "@$SOURCE_DATE_EPOCH" -R
+fi
+exec /usr/bin/date "$@"
+DATE_WRAPPER
+chmod +x "$wrapper_dir/date"
+export PATH="$wrapper_dir:$PATH"
+
+btf_enabled=false
+if grep -qx 'CONFIG_DEBUG_INFO_BTF=y' .config; then
+    btf_enabled=true
+    command -v pahole >/dev/null || fail "BTF is enabled: install dwarves/pahole; BTF will not be disabled."
+fi
+if grep -qx 'CONFIG_DEBUG_INFO_NONE=y' .config; then
+    log 'Keeping existing CONFIG_DEBUG_INFO_NONE=y; input has no DWARF/BTF debug data.'
+else
+    log 'Preserving input DWARF/BTF settings; no debug .deb will be built (DWARF compilation may cost space/time).'
+fi
+
+log "Checking Rust availability with LLVM 19 and bindgen 0.69.5 (source $source_sha)."
+make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 rustavailable
+
+# Do not replace .config with a defconfig or apply broad driver/debug changes.
+# Built-in virtio PCI, disk and network drivers allow boot without depending
+# on a distro initramfs containing the right modules. Also support virtio-scsi.
+scripts/config --file .config --set-str LOCALVERSION -minhneko-cloud \
+    --disable LOCALVERSION_AUTO --enable RUST
+cloud_symbols=(
+    X86_64 BLOCK PCI VIRTIO_MENU VIRTIO VIRTIO_PCI VIRTIO_PCI_LEGACY
+    VIRTIO_BLK NET INET NETDEVICES VIRTIO_NET VIRTIO_CONSOLE
+    SCSI BLK_DEV_SD SCSI_VIRTIO TTY SERIAL_8250 SERIAL_8250_CONSOLE
+    EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD
+)
+for symbol in "${cloud_symbols[@]}"; do
+    scripts/config --file .config --enable "$symbol"
+done
+make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 olddefconfig
+
+validate_config() {
+    grep -qx 'CONFIG_RUST=y' .config ||
+        fail "Kconfig removed Rust support; fix toolchain/dependencies instead of disabling Rust."
+    grep -qx 'CONFIG_LOCALVERSION="-minhneko-cloud"' .config || fail "Unexpected CONFIG_LOCALVERSION."
+    grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || fail "LOCALVERSION_AUTO must be disabled."
+    for symbol in "${cloud_symbols[@]}"; do
+        grep -qx "CONFIG_${symbol}=y" .config || fail "Required built-in CONFIG_${symbol} did not survive olddefconfig."
+    done
+    if [[ "$btf_enabled" == true ]]; then
+        grep -qx 'CONFIG_DEBUG_INFO_BTF=y' .config || fail "Kconfig removed BTF; refusing a silent BTF sacrifice."
+    fi
+    kernel_release="$(make -s LLVM=-19 LLVM_IAS=1 ARCH=x86_64 kernelrelease)"
+    [[ "$kernel_release" == "$expected_release" ]] ||
+        fail "Expected $expected_release; got $kernel_release (check localversion* files/Makefile version)."
+}
+validate_config
+log "Building $kernel_release, Debian version $KDEB_PKGVERSION, with $jobs native jobs."
+# Compatible with the existing helper: LLVM suffix, Rust pin, packaging
+# profiles, reproducibility metadata and JOBS are inherited. Its Noble dpkg
+# dependency-check bypass requires all documented real dependencies installed.
+bash tools/build-kernel-deb.sh
+validate_config
+
+package_name="linux-image-$kernel_release"
+package_file="${package_name}_${KDEB_PKGVERSION}_amd64.deb"
+package_path="$repo_dir/../$package_file"
+[[ -f "$package_path" ]] || fail "Build succeeded but expected image package is missing: $package_path"
+[[ "$(dpkg-deb -f "$package_path" Package)" == "$package_name" ]] || fail "Wrong image package name."
+[[ "$(dpkg-deb -f "$package_path" Architecture)" == amd64 ]] || fail "Image package is not amd64."
+[[ "$(dpkg-deb -f "$package_path" Version)" == "$KDEB_PKGVERSION" ]] || fail "Wrong Debian package version."
+if [[ -f debian/files ]] && grep -Eq '^linux-image-.*-dbg_.*\.deb[[:space:]]' debian/files; then
+    fail "Unexpected debug package was generated despite the nokerneldbg build profile."
+fi
+
+output_dir="$repo_dir/dist-kernel"
+mkdir -p "$output_dir"
+cp "$package_path" "$output_dir/$package_file"
+cp .config "$output_dir/kernel.config"
+artifacts=("$package_file" kernel.config)
+if [[ -f System.map ]]; then
+    cp System.map "$output_dir/System.map-$kernel_release"
+    artifacts+=("System.map-$kernel_release")
+fi
+config_sha256="$(sha256sum .config | cut -d ' ' -f1)"
+cat > "$output_dir/build-metadata.txt" <<METADATA
+source_sha=$source_sha
+source_dirty=$source_dirty
+input_config_sha256=$input_config_sha256
+config_sha256=$config_sha256
+source_date_epoch=$SOURCE_DATE_EPOCH
+kernel_release=$kernel_release
+package_name=$package_name
+package_version=$KDEB_PKGVERSION
+package_architecture=amd64
+rustc=$rustc_version
+bindgen=$bindgen_version
+clang=$(clang-19 --version | head -n 1)
+llvm=-19
+jobs=$jobs
+deb_build_profiles=$DEB_BUILD_PROFILES
+btf_preserved=$btf_enabled
+METADATA
+artifacts+=(build-metadata.txt)
+(cd "$output_dir" && sha256sum "${artifacts[@]}" > SHA256SUMS)
+log "Ready: $output_dir/$package_file"
+log "Config, optional System.map, source-SHA metadata and SHA256SUMS: $output_dir"
+log 'No release was uploaded; the workflow must publish these artifacts and build/boot-test the cloud image.'

@@ -116,6 +116,17 @@ modules.order
 !.mailmap
 !.pylintrc
 !.rustfmt.toml
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml
+
+# Cloud-image build outputs are release assets, never source commits.
+/dist-kernel/
+/dist-cloud/
+/downloaded/
+/release-assets/
+*.qcow2
+*.deb
 
 #
 # Generated include files
