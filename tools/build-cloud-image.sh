@@ -44,7 +44,14 @@ set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 printf '%s\n' virtio virtio_pci virtio_ring virtio_blk virtio_net virtio_scsi >> /etc/initramfs-tools/modules
 apt-get update
-apt-get install -y /tmp/custom-linux-image.deb
+apt-get install -y --no-install-recommends /tmp/custom-linux-image.deb cloud-init openssh-server
+# Debian has no separate Server edition: use the headless generic cloud base.
+for desktop_package in gdm3 lightdm sddm xserver-xorg gnome-shell plasma-desktop; do
+    if dpkg-query -W -f='${Status}' "$desktop_package" 2>/dev/null | grep -qx 'install ok installed'; then
+        echo "Unexpected desktop package: $desktop_package" >&2
+        exit 1
+    fi
+done
 # Select the unsigned custom kernel, while retaining the original distro kernel.
 cat > /etc/default/grub.d/99-minhneko-cloud.cfg <<'GRUB'
 GRUB_DEFAULT=0
@@ -100,12 +107,19 @@ for firmware in bios uefi; do
     grep -F "MINHNEKO_BOOT_OK=$kernel_release" "$work/boot-$firmware.log"
     grep -F 'MINHNEKO_ARCH=x86_64' "$work/boot-$firmware.log"
 done
-final="$out/$distro-minhneko-cloud-amd64.qcow2"
+final="$out/$distro-server-minhneko-cloud-amd64.img"
+# The .img filename intentionally contains QCOW2, not a raw disk.
 qemu-img convert -p -c -f qcow2 -O qcow2 "$work/custom.qcow2" "$final"
 qemu-img check "$final"
 qemu-img info --output=json "$final" > "$out/image-info.json"
+[[ $(stat -c %s "$final") -lt $((2 * 1024 * 1024 * 1024)) ]] || {
+    echo 'Image exceeds the GitHub release per-file limit.' >&2; exit 1;
+}
 cat > "$out/manifest.txt" <<EOF
 Distribution: $distro
+Edition: Server / headless cloud image; no desktop environment
+Filename-extension: .img
+Disk-format: qcow2 (not raw)
 Architecture: amd64 / x86_64
 Kernel: $kernel_release
 Kernel-package: $pkg

@@ -1,4 +1,4 @@
-name: Build AMD64 cloud images
+name: Build AMD64 server cloud images
 
 on:
   workflow_dispatch:
@@ -104,7 +104,7 @@ jobs:
           cp downloaded/kernel-amd64/* release-assets/
           for distro in debian-12 debian-13 ubuntu-22.04 ubuntu-24.04; do
             dir="downloaded/cloud-$distro"
-            cp "$dir/$distro-minhneko-cloud-amd64.qcow2" release-assets/
+            cp "$dir/$distro-server-minhneko-cloud-amd64.img" release-assets/
             tar -czf "release-assets/$distro-build-evidence.tar.gz" -C "$dir" \
               manifest.txt image-info.json boot-bios.log boot-uefi.log SHA256SUMS upstream-*.txt
           done
@@ -112,9 +112,9 @@ jobs:
           rm -f release-assets/SHA256SUMS
           (cd release-assets && sha256sum -- * > SHA256SUMS)
           cat > release-notes.md <<'NOTES'
-          AMD64 cloud images built from the Linux 6.18 source and configuration in this tag.
+          AMD64 server cloud images built from the Linux 6.18 source and configuration in this tag.
 
-          Includes Debian 12, Debian 13, Ubuntu 22.04 and Ubuntu 24.04 QCOW2 images, a custom kernel Debian package, SHA-256 checksums and per-image build/boot evidence.
+          Includes Debian 12 Server, Debian 13 Server, Ubuntu Server 22.04 and Ubuntu Server 24.04. All four downloadable disk files use the .img extension and contain compressed QCOW2, not raw disks. There is no desktop environment. Also includes a custom kernel Debian package, SHA-256 checksums and per-image build/boot evidence.
 
           Each image has a 20 GiB virtual disk, keeps the original distribution kernel for recovery, and has the custom kernel installed before download. QEMU/KVM boot tests verify x86_64 and the custom kernel in both BIOS and UEFI modes. These are VM tests, not physical hardware certification.
 
@@ -123,5 +123,5 @@ jobs:
           See CLOUD-IMAGES.md for usage and the manifests for exact upstream URLs, digests and source commit. These are project builds, not official Debian/Ubuntu releases.
           NOTES
           gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Linux 6.18 AMD64 cloud images — Debian & Ubuntu" \
+            --target "$GITHUB_SHA" --title "Linux 6.18 AMD64 Server cloud images (.img) — Debian & Ubuntu" \
             --notes-file release-notes.md

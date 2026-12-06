@@ -126,6 +126,7 @@ modules.order
 /downloaded/
 /release-assets/
 *.qcow2
+*.img
 *.deb
 
 #

@@ -1,6 +1,6 @@
-# Linux 6.18 — Debian và Ubuntu cloud images AMD64
+# Linux 6.18 — Debian và Ubuntu Server cloud images AMD64 (.img)
 
-Repository này chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) và `.config` dành cho máy PC/server phổ thông dùng **AMD64/x86_64**. Workflow `Build AMD64 cloud images` build kernel custom và bốn image riêng cho Debian 12, Debian 13, Ubuntu 22.04 và Ubuntu 24.04.
+Repository này chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) và `.config` dành cho máy PC/server phổ thông dùng **AMD64/x86_64**. Workflow `Build AMD64 server cloud images` build kernel custom và bốn image riêng cho Debian 12 Server, Debian 13 Server, Ubuntu Server 22.04 và Ubuntu Server 24.04. File tải trực tiếp có đuôi `.img`, định dạng QCOW2 bên trong, không có desktop.
 
 Đây là bốn image riêng biệt, không phải phép ghép các hệ điều hành. Xem [CLOUD-IMAGES.md](CLOUD-IMAGES.md) để build, tải release, xác minh checksum và cấu hình SSH bằng cloud-init. Workflow chỉ phát hành khi cả bốn image vượt qua boot-test QEMU/KVM BIOS và UEFI. Helper Ubuntu 24.04 thử nghiệm cũ bên dưới vẫn được giữ, nhưng không dùng cho release bốn distro.
 
