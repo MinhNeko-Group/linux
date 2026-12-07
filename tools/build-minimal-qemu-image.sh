@@ -223,6 +223,7 @@ SSH service is installed but disabled until credentials and networking are confi
 PACKAGES
 
 install -m 0644 arch/x86/boot/bzImage "$rootfs/boot/vmlinuz-6.18.0-qemu"
+mkdir -p "$rootfs/boot/grub"
 cat > "$rootfs/boot/grub/grub.cfg" <<GRUBCFG
 set default=0
 set timeout=0
