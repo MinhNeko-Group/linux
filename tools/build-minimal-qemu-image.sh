@@ -260,7 +260,8 @@ run_boot_test() {
     start_ns="$(date +%s%N)"
     qemu-system-x86_64 \
         -machine pc -accel "$accelerator" -cpu "$cpu" -smp 1 -m "${guest_mib}M" \
-        -drive "file=$image,format=qcow2,if=ide,readonly=on" \
+        -snapshot \
+        -drive "file=$image,format=qcow2,if=ide" \
         -boot order=c,menu=off -display none -monitor none \
         -serial "file:$log_file" \
         -chardev "socket,id=qga0,path=$qga_socket,server=on,wait=off" \
