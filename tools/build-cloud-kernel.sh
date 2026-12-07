@@ -152,7 +152,10 @@ validate_config() {
     grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || fail "LOCALVERSION_AUTO must be disabled."
     grep -qx 'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y' .config || fail "Kernel must retain -O2 performance optimization."
     grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config || fail "Clang ThinLTO is unavailable or was not enabled."
-    grep -qx 'CONFIG_DEBUG_INFO_NONE=y' .config || fail "Debug symbols must remain disabled for the lean build."
+    grep -qx '# CONFIG_DEBUG_KERNEL is not set' .config || fail "DEBUG_KERNEL must remain disabled for the lean build."
+    if grep -Eq '^CONFIG_DEBUG_INFO=y$|^CONFIG_DEBUG_INFO_DWARF[^=]*=y$|^CONFIG_DEBUG_INFO_BTF[^=]*=y$' .config; then
+        fail "DWARF/BTF debug information must remain disabled for the lean build."
+    fi
     grep -qx 'CONFIG_DEBUG_WX=y' .config || fail "Keep the one-time W+X mapping security check enabled."
     for symbol in "${debug_symbols[@]}"; do
         grep -qx "# CONFIG_${symbol} is not set" .config ||
