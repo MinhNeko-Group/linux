@@ -24,7 +24,7 @@ jobs:
             build-essential debhelper dpkg-dev rsync libdw-dev libelf-dev libssl-dev bc bison flex \
             kmod fakeroot cpio pkg-config python3 zstd xz-utils \
             qemu-utils qemu-system-x86 parted e2fsprogs grub-pc-bin grub-common \
-            busybox-static util-linux udev
+            debootstrap util-linux udev
           rustup toolchain install 1.82.0 --profile minimal --component rust-src
           cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -34,7 +34,7 @@ jobs:
           LIBCLANG_PATH: /usr/lib/llvm-19/lib
           LLVM: '-19'
         run: ./tools/build-cloud-kernel.sh
-      - name: Build minimal QCOW2 and test at 90 MiB under TCG and KVM
+      - name: Build Debian minbase QCOW2 and test at 90 MiB under TCG and KVM
         run: sudo ./tools/build-minimal-qemu-image.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -43,5 +43,6 @@ jobs:
             dist-minimal/linux-6.18-qemu-minimal-amd64.img
             dist-minimal/SHA256SUMS
             dist-minimal/boot-metrics.txt
+            dist-minimal/package-list.txt
           retention-days: 7
           if-no-files-found: error

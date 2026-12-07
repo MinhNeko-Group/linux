@@ -190,6 +190,7 @@ package_path="$repo_dir/../$package_file"
 if [[ -f debian/files ]] && grep -Eq '^linux-image-.*-dbg_.*\.deb[[:space:]]' debian/files; then
     fail "Unexpected debug package was generated despite the nokerneldbg build profile."
 fi
+[[ -s arch/x86/boot/bzImage ]] || fail "Build succeeded but arch/x86/boot/bzImage is missing."
 
 output_dir="$repo_dir/dist-kernel"
 mkdir -p "$output_dir"
@@ -201,6 +202,7 @@ if [[ -f System.map ]]; then
     artifacts+=("System.map-$kernel_release")
 fi
 config_sha256="$(sha256sum .config | cut -d ' ' -f1)"
+kernel_image_sha256="$(sha256sum arch/x86/boot/bzImage | cut -d ' ' -f1)"
 cat > "$output_dir/build-metadata.txt" <<METADATA
 source_sha=$source_sha
 source_dirty=$source_dirty
@@ -211,6 +213,7 @@ kernel_release=$kernel_release
 package_name=$package_name
 package_version=$KDEB_PKGVERSION
 package_architecture=amd64
+kernel_image_sha256=$kernel_image_sha256
 rustc=$rustc_version
 bindgen=$bindgen_version
 clang=$(clang-19 --version | head -n 1)
