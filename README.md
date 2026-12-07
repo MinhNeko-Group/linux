@@ -1,20 +1,27 @@
-# Linux 6.18 — Debian và Ubuntu Server cloud images AMD64 (.img)
+# Linux 6.18 — kernel AMD64/QEMU và Debian, Ubuntu Server cloud images (.img)
 
-Repository này chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) và `.config` dành cho máy PC/server phổ thông dùng **AMD64/x86_64**. Workflow `Build AMD64 server cloud images` build kernel custom và bốn image riêng cho Debian 12 Server, Debian 13 Server, Ubuntu Server 22.04 và Ubuntu Server 24.04. File tải trực tiếp có đuôi `.img`, định dạng QCOW2 bên trong, không có desktop.
+Repository này chứa snapshot mã nguồn Linux upstream `v6.18` (commit `7d0a66e4bb9081d75c82ec4957c50034cb0ea449`) và `.config` nhắm tới **AMD64/x86_64 guest trên QEMU**. Kernel upstream chủ yếu viết bằng C, được build bằng Clang/LLVM; `CONFIG_RUST=y` giữ khả năng build các thành phần kernel viết bằng Rust, nhưng không tự chuyển mã C sang Rust hay tự chứng minh tăng tốc. Workflow `Build AMD64 server cloud images` build kernel custom và bốn image riêng cho Debian 12 Server, Debian 13 Server, Ubuntu Server 22.04 và Ubuntu Server 24.04. File tải trực tiếp có đuôi `.img`, định dạng QCOW2 bên trong, không có desktop.
 
 Đây là bốn image riêng biệt, không phải phép ghép các hệ điều hành. Xem [CLOUD-IMAGES.md](CLOUD-IMAGES.md) để build, tải release, xác minh checksum và cấu hình SSH bằng cloud-init. Workflow chỉ phát hành khi cả bốn image vượt qua boot-test QEMU/KVM BIOS và UEFI. Helper Ubuntu 24.04 thử nghiệm cũ bên dưới vẫn được giữ, nhưng không dùng cho release bốn distro.
 
 ## Cấu hình kernel
 
-`.config` được tạo từ `x86_64_defconfig` và tinh gọn theo hướng dùng module cho nhiều thành phần phần cứng/phần mềm tùy chọn, nhưng vẫn giữ hỗ trợ rộng cho distro:
+`.config` dựa trên `x86_64_defconfig`, giữ hỗ trợ distro rộng để thuận tiện recovery, đồng thời giữ các driver built-in cần thiết để boot cloud guest QEMU:
 
 - Boot/initramfs, UEFI, ACPI và PCI
 - ext4, VFAT; Btrfs, XFS, F2FS, OverlayFS và NFS dưới dạng module
 - NVMe, SATA/AHCI, SCSI, VirtIO, Intel E1000e, Intel Wi-Fi và đồ họa Intel/AMD
 - Kernel modules, namespaces, cgroups, seccomp và BPF cho workload/container phổ biến
-- Rust trong kernel được bật
+- Clang `-O2` và Rust trong kernel được bật; Clang ThinLTO hiện là thử nghiệm cần benchmark, chưa có số đo chứng minh tăng hiệu năng
+- DWARF/debug symbols, debugfs, ftrace và SLUB/debug instrumentation không cần thiết được tắt; `DEBUG_WX` được giữ như kiểm tra bảo mật một lần lúc boot
 
 Không dùng `localmodconfig` theo thiết bị sandbox vì như vậy sẽ loại nhầm driver cần cho các máy đích khác. Tối ưu theo một máy cụ thể cần biết mainboard/CPU, GPU, Wi-Fi, storage và thiết bị ngoại vi.
+
+### Image tối giản QEMU dưới 100 MB
+
+Các cloud images Debian/Ubuntu Server đầy đủ vẫn là sản phẩm riêng và không đặt mục tiêu tổng RAM dưới 100 MB. Ubuntu 24.04 công bố 1 GB RAM tối thiểu cho cloud images ([yêu cầu tài nguyên](https://ubuntu.com/server/docs/reference/installation/system-requirements/)). Thay vào đó, workflow thủ công `Build minimal QEMU image under 100 MB RAM` tạo một QCOW2 BIOS boot được, chứa kernel 6.18 và BusyBox tĩnh; image chỉ cung cấp console shell, không có systemd, cloud-init, SSH hay mạng. Workflow boot-test bằng QEMU với `-m 90M` ([định cỡ RAM guest](https://www.qemu.org/docs/master/system/invocation.html)), tương đương khoảng 94.4 MB thập phân, và kiểm tra `MemTotal` của guest trước khi báo thành công. Artifact này chỉ nằm trong GitHub Actions, không thay đổi quy tắc release chỉ phát hành bốn cloud image `.img`.
+
+Chỉ coi tiêu chí dưới 100 MB là đã đạt sau khi workflow AMD64 hoàn tất boot-test; hiện chưa có kết quả build/boot cho image tối giản này. Mức RAM QEMU cấp cho guest (`-m`) khác với RSS của tiến trình QEMU trên host. TCG là JIT mô phỏng CPU bằng phần mềm, còn KVM là accelerator phần cứng của host; kernel guest không thể biến TCG thành KVM hay bảo đảm hiệu năng ngang nhau. Workflow ghi thời gian boot TCG và KVM nếu runner có `/dev/kvm`, nhưng đó không phải benchmark hiệu năng ứng dụng tổng quát ([QEMU TCG](https://www.qemu.org/docs/master/glossary.html), [MTTCG](https://www.qemu.org/docs/master/devel/multi-thread-tcg.html)).
 
 ## Build kernel package AMD64
 
@@ -64,6 +71,6 @@ Nếu máy không hỗ trợ KVM, bỏ `-accel kvm -cpu host` và thay bằng `-
 
 ## Kết quả kiểm thử và giới hạn
 
-Cross-build trước đó hoàn tất cho `bzImage` và modules bằng C lẫn Rust trong sandbox AArch64 với cross-toolchain AMD64. Việc tạo package hoặc qcow2 không tự chứng minh kernel boot được. Chỉ sau khi boot-test guest thành công mới ghi nhận kiểm thử QEMU; vẫn chưa tương đương kiểm thử trên phần cứng AMD64 thật. Giữ kernel Ubuntu gốc trong máy host và có phương án recovery trước khi cài kernel custom lên máy thật.
+Cross-build trước đó hoàn tất cho `bzImage` và modules bằng C lẫn Rust trong sandbox AArch64 với cross-toolchain AMD64. Việc tạo package hoặc qcow2 không tự chứng minh kernel boot được. Chỉ sau khi boot-test guest thành công mới ghi nhận kiểm thử QEMU; vẫn chưa tương đương kiểm thử trên phần cứng AMD64 thật. Chưa có benchmark xác nhận ThinLTO giảm RAM hoặc tăng tốc TCG. Giữ kernel Ubuntu gốc trong máy host và có phương án recovery trước khi cài kernel custom lên máy thật.
 
 Mã nguồn kernel tuân theo `GPL-2.0-only`; xem `COPYING` và header của từng file. Ubuntu cloud image tải từ [thư mục release Noble chính thức](https://cloud-images.ubuntu.com/releases/noble/release/).

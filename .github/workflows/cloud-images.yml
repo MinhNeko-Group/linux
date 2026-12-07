@@ -203,6 +203,8 @@ jobs:
           cat > release-notes.md <<'NOTES'
           Kernel updates:
           - Rust support enabled (CONFIG_RUST=y).
+          - Clang ThinLTO enabled as an experimental optimization; no TCG/KVM parity is claimed.
+          - Unneeded kernel debug, ftrace and SLUB-debug instrumentation disabled; DEBUG_WX retained.
           - SquashFS XZ and XATTR support enabled.
           - QEMU kernel release string: 6.18.0-qemu.
           NOTES

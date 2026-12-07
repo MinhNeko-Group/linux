@@ -112,16 +112,31 @@ fi
 log "Checking Rust availability with LLVM 19 and bindgen 0.69.5 (source $source_sha)."
 make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 rustavailable
 
-# Do not replace .config with a defconfig or apply broad driver/debug changes.
-# Built-in virtio PCI, disk and network drivers allow boot without depending
-# on a distro initramfs containing the right modules. Also support virtio-scsi.
+# Do not replace .config with a defconfig: apply only the targeted QEMU,
+# debug-trim and optimization changes below. Built-in VirtIO PCI, disk and
+# network drivers allow cloud guests to boot without relying on distro modules.
+# Built-in ATA/PIIX also lets the standalone BIOS image boot its root disk.
 scripts/config --file .config --set-str LOCALVERSION -qemu \
     --disable LOCALVERSION_AUTO --enable RUST
+# Keep optimized C/Clang and Rust builds, but remove diagnostic-only runtime
+# instrumentation. DEBUG_WX remains enabled as a one-time security check.
+debug_symbols=(
+    DEBUG_KERNEL DEBUG_BOOT_PARAMS DEBUG_BUGVERBOSE DEBUG_DEVRES DEBUG_ENTRY
+    DEBUG_FS DEBUG_FS_ALLOW_ALL DEBUG_MEMORY_INIT DEBUG_MISC DEBUG_STACK_USAGE
+    FTRACE FUNCTION_TRACER SLUB_DEBUG
+)
+for symbol in "${debug_symbols[@]}"; do
+    scripts/config --file .config --disable "$symbol"
+done
+# ThinLTO is experimental; use it as a measured C-code optimization trial,
+# not as a claim that guest TCG can match KVM.
+scripts/config --file .config --disable LTO_NONE --disable LTO_CLANG_FULL \
+    --enable LTO_CLANG_THIN
 cloud_symbols=(
     X86_64 BLOCK PCI VIRTIO_MENU VIRTIO VIRTIO_PCI VIRTIO_PCI_LEGACY
     VIRTIO_BLK NET INET NETDEVICES VIRTIO_NET VIRTIO_CONSOLE
     SCSI BLK_DEV_SD SCSI_VIRTIO TTY SERIAL_8250 SERIAL_8250_CONSOLE
-    EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD
+    ATA ATA_PIIX EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD
     # Ubuntu Server's preinstalled snaps use XZ-compressed SquashFS images.
     SQUASHFS SQUASHFS_XZ SQUASHFS_XATTR
 )
@@ -135,6 +150,14 @@ validate_config() {
         fail "Kconfig removed Rust support; fix toolchain/dependencies instead of disabling Rust."
     grep -qx 'CONFIG_LOCALVERSION="-qemu"' .config || fail "Unexpected CONFIG_LOCALVERSION."
     grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || fail "LOCALVERSION_AUTO must be disabled."
+    grep -qx 'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y' .config || fail "Kernel must retain -O2 performance optimization."
+    grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config || fail "Clang ThinLTO is unavailable or was not enabled."
+    grep -qx 'CONFIG_DEBUG_INFO_NONE=y' .config || fail "Debug symbols must remain disabled for the lean build."
+    grep -qx 'CONFIG_DEBUG_WX=y' .config || fail "Keep the one-time W+X mapping security check enabled."
+    for symbol in "${debug_symbols[@]}"; do
+        grep -qx "# CONFIG_${symbol} is not set" .config ||
+            fail "Unexpected debug/tracing instrumentation enabled: CONFIG_${symbol}."
+    done
     for symbol in "${cloud_symbols[@]}"; do
         grep -qx "CONFIG_${symbol}=y" .config || fail "Required built-in CONFIG_${symbol} did not survive olddefconfig."
     done
@@ -188,6 +211,10 @@ rustc=$rustc_version
 bindgen=$bindgen_version
 clang=$(clang-19 --version | head -n 1)
 llvm=-19
+c_optimization=-O2
+lto=clang-thin-experimental
+rust_support=CONFIG_RUST
+debug_symbols=disabled
 jobs=$jobs
 kcflags=$KCFLAGS
 deb_build_profiles=$DEB_BUILD_PROFILES
