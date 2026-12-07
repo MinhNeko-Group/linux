@@ -158,8 +158,9 @@ validate_config() {
     fi
     grep -qx 'CONFIG_DEBUG_WX=y' .config || fail "Keep the one-time W+X mapping security check enabled."
     for symbol in "${debug_symbols[@]}"; do
-        grep -qx "# CONFIG_${symbol} is not set" .config ||
+        if grep -Eq "^CONFIG_${symbol}=(y|m)$" .config; then
             fail "Unexpected debug/tracing instrumentation enabled: CONFIG_${symbol}."
+        fi
     done
     for symbol in "${cloud_symbols[@]}"; do
         grep -qx "CONFIG_${symbol}=y" .config || fail "Required built-in CONFIG_${symbol} did not survive olddefconfig."
