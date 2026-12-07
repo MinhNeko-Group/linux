@@ -20,7 +20,7 @@ kernel_config="$repo_dir/dist-kernel/kernel.config"
     fail "Missing validated kernel build metadata/config; run tools/build-cloud-kernel.sh first."
 
 for tool in git qemu-img qemu-nbd qemu-system-x86_64 parted partprobe mkfs.ext4 blkid \
-    mount umount modprobe grub-install debootstrap systemctl chroot udevadm \
+    mount umount modprobe grub-install debootstrap systemctl chroot udevadm mknod \
     sha256sum python3 sed head awk grep cut seq date sleep; do
     command -v "$tool" >/dev/null || fail "Missing required tool: $tool."
 done
@@ -82,13 +82,27 @@ cleanup() {
 trap cleanup EXIT
 
 modprobe nbd max_part=8 || fail "Could not load the NBD kernel module."
+udevadm settle --timeout=10 >/dev/null 2>&1 || true
 max_part="$(cat /sys/module/nbd/parameters/max_part 2>/dev/null || true)"
 [[ "$max_part" =~ ^[0-9]+$ ]] && (( max_part > 0 )) ||
     fail "NBD max_part must be greater than zero; refusing to reload or disrupt the host module."
-for candidate in /dev/nbd[0-9]*; do
+sys_nbd_count=0
+for sys_device in /sys/block/nbd[0-9]*; do
+    [[ -d "$sys_device" ]] || continue
+    ((sys_nbd_count += 1))
+    device_name="${sys_device##*/}"
+    candidate="/dev/$device_name"
+    if [[ ! -b "$candidate" ]]; then
+        device_numbers="$(cat "$sys_device/dev" 2>/dev/null || true)"
+        if [[ "$device_numbers" =~ ^[0-9]+:[0-9]+$ ]]; then
+            device_major="${device_numbers%%:*}"
+            device_minor="${device_numbers##*:}"
+            mknod "$candidate" b "$device_major" "$device_minor" 2>/dev/null || true
+            chmod 0600 "$candidate" 2>/dev/null || true
+        fi
+    fi
     [[ -b "$candidate" ]] || continue
-    device_name="${candidate##*/}"
-    pid_file="/sys/block/$device_name/pid"
+    pid_file="$sys_device/pid"
     [[ -r "$pid_file" ]] || continue
     device_pid="$(cat "$pid_file")"
     if [[ "$device_pid" == 0 ]]; then
@@ -96,7 +110,16 @@ for candidate in /dev/nbd[0-9]*; do
         break
     fi
 done
-[[ -n "$nbd" ]] || fail "No unused NBD device found; existing NBD mappings were left untouched."
+if [[ -z "$nbd" ]]; then
+    for sys_device in /sys/block/nbd[0-9]*; do
+        [[ -d "$sys_device" ]] || continue
+        device_name="${sys_device##*/}"
+        device_pid="$(cat "$sys_device/pid" 2>/dev/null || printf unknown)"
+        printf 'NBD candidate %s: pid=%s, node=%s\n' \
+            "$device_name" "$device_pid" "$([[ -b "/dev/$device_name" ]] && printf present || printf absent)" >&2
+    done
+    fail "No unused NBD device found among $sys_nbd_count sysfs devices; existing NBD mappings were left untouched."
+fi
 qemu-img create -f qcow2 "$image" 2G >/dev/null
 qemu-nbd --format=qcow2 --connect="$nbd" "$image"
 connected=true

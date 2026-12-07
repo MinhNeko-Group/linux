@@ -11,20 +11,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-boot-test:
+  build-kernel:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Install AMD64 kernel and minimal-image build dependencies
+      - name: Install AMD64 kernel build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev \
             build-essential debhelper dpkg-dev rsync libdw-dev libelf-dev libssl-dev bc bison flex \
-            kmod fakeroot cpio pkg-config python3 zstd xz-utils \
-            qemu-utils qemu-system-x86 parted e2fsprogs grub-pc-bin grub-common \
-            debootstrap util-linux udev
+            kmod fakeroot cpio pkg-config python3 zstd xz-utils
           rustup toolchain install 1.82.0 --profile minimal --component rust-src
           cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -34,6 +32,32 @@ jobs:
           LIBCLANG_PATH: /usr/lib/llvm-19/lib
           LLVM: '-19'
         run: ./tools/build-cloud-kernel.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-6.18-qemu-kernel-build
+          path: |
+            arch/x86/boot/bzImage
+            dist-kernel/build-metadata.txt
+            dist-kernel/kernel.config
+          retention-days: 1
+          if-no-files-found: error
+
+  build-image:
+    needs: build-kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Debian image and QEMU test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-utils qemu-system-x86 parted e2fsprogs grub-pc-bin grub-common \
+            debootstrap debian-archive-keyring util-linux udev
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-6.18-qemu-kernel-build
+          path: .
       - name: Build Debian minbase QCOW2 and test at 90 MiB under TCG and KVM
         run: sudo ./tools/build-minimal-qemu-image.sh
       - uses: actions/upload-artifact@v4
