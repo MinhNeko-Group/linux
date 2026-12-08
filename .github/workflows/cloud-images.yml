@@ -169,8 +169,8 @@ jobs:
           Four AMD64 cloud images, derived from the official Ubuntu and Debian generic cloud images.
 
           Version: $version
-          The vendor userspace and package set are preserved; only the custom kernel package,
-          per-instance-safe SSH/cloud-init policy and clone identity cleanup are applied.
+          The vendor userspace, package set and SSH/cloud-init configuration are preserved;
+          only the custom kernel package and package-cache cleanup are applied.
 
           Kernel: Linux 6.18.0-qemu, built with C as the primary language, Rust support and
           the optional Rust Asix PHY module. QEMU TCG was boot-tested using multi-threaded
@@ -178,7 +178,7 @@ jobs:
           /proc/meminfo proxy measured during the cloud boot test, not a universal RSS guarantee.
 
           All images are QCOW2 despite the .img filename. Verify downloaded files with SHA256SUMS.
-          Configure each VM's SSH key/password through cloud-init; no shared credentials are included.
+          SSH keys, host keys and root access policy are untouched from the upstream image.
           NOTES
           gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \

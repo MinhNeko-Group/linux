@@ -9,44 +9,25 @@ Workflow GitHub Actions **Building kernel and cloud images** tạo bốn image s
 
 Tên file kết thúc bằng `.img`, nhưng nội dung là QCOW2. Debian dùng generic cloud image không desktop; Ubuntu dùng cloud image Server chính thức. Đây là image MinhNeko tùy biến từ image upstream, không phải bản phát hành chính thức của Debian hay Canonical.
 
-## Giữ userspace upstream
+## Giữ cấu hình upstream
 
-Mỗi lần build tải image mới nhất từ máy chủ chính thức Ubuntu/Debian và kiểm tra checksum do upstream công bố qua HTTPS. Quy trình giữ nguyên userspace, package set, default users và systemd của image nguồn; không rebuild systemd, không nâng cấp toàn bộ distro, không gỡ package tùy tiện, không thay partition layout hay dung lượng virtual disk. Thay đổi trong image giới hạn ở cài kernel AMD64 tùy biến, bật SSH/cloud-init policy, dọn cache build và làm sạch machine-id/SSH host keys để từng clone tạo identity riêng.
+Mỗi lần build tải image mới nhất từ máy chủ chính thức Ubuntu/Debian và kiểm tra checksum do upstream công bố qua HTTPS. Image được giữ nguyên về partition layout, userspace, package set, default users, SSH, cloud-init, systemd, machine-id và các SSH key/config có sẵn. Workflow không thay SSH/root/password policy, không thêm/xoá SSH key, không làm sạch machine-id, không rebuild systemd, không nâng cấp toàn bộ distro và không gỡ package tùy tiện.
+
+Thay đổi chủ đích trong image là cài kernel AMD64 tùy biến và dọn cache/package-list tạm do bước cài đặt tạo ra. Trình quản lý gói có thể cài các dependency mà kernel package yêu cầu. Self-test chỉ kiểm tra trạng thái; chạy boot-test trên QCOW2 overlay dùng một lần, không thay đổi image gốc. Người dùng tự cấu hình từng VM theo nhu cầu, giống cách làm với image upstream.
+
+## Kernel, Rust và QEMU TCG
 
 Kernel 6.18 được build từ Linux source trong repository, dùng C làm ngôn ngữ chủ đạo, LLVM/Clang `-O2`, ThinLTO thử nghiệm và Rust support. Một module PHY Asix viết bằng Rust (`ax88796b_rust.ko`) được build ở dạng module tùy chọn; nó chỉ hữu ích với phần cứng Asix tương ứng và không được nạp trên QEMU thông thường. Secure Boot không được hỗ trợ vì kernel chưa ký.
 
 Mỗi image được thử boot bằng QEMU/KVM BIOS, QEMU/KVM UEFI và QEMU TCG BIOS. TCG test dùng `-accel tcg,thread=multi -cpu max`; đây là cấu hình chạy QEMU, không phải tùy chọn có thể đóng gói hoàn toàn vào disk image. Hiệu năng TCG thực tế còn phụ thuộc phiên bản QEMU, CPU host, số vCPU và workload; workflow không tuyên bố một mức tăng tốc nếu chưa có benchmark đối chứng.
 
-## SSH, key và mật khẩu theo từng VM
-
-SSH server được enable sẵn và policy cho phép password authentication cùng root SSH policy. Image công khai **không chứa SSH key, mật khẩu hay password hash dùng chung**. Root password của image nguồn vẫn giữ nguyên trạng thái mặc định của upstream; khi tạo từng VM, người dùng tự cấp SSH key và mật khẩu riêng qua cloud-init/metadata. Cấu hình cloud-init có thể mở root cho đúng VM đó. Không mở một image công khai với mật khẩu rỗng.
-
-Ví dụ `user-data` NoCloud cho root SSH bằng key và password (thay placeholders bằng key/password riêng, mạnh cho từng VM):
-
-```yaml
-#cloud-config
-ssh_pwauth: true
-disable_root: false
-users:
-  - default
-  - name: root
-    shell: /bin/bash
-    lock_passwd: false
-    ssh_authorized_keys:
-      - ssh-ed25519 AAAA...YOUR_PUBLIC_KEY
-chpasswd:
-  expire: false
-  users:
-    - name: root
-      password: "YOUR_UNIQUE_INSTANCE_PASSWORD"
-      type: text
-```
-
-Cloud-init nhận password trong user-data khi khởi tạo máy và hệ điều hành tự lưu verifier/hash trong `/etc/shadow` của **VM đó**. Không có cách sử dụng SSH password mà hệ điều hành hoàn toàn không lưu verifier/hash; điểm khác biệt là không có hash/mật khẩu cố định được bake vào image hay release. Bảo vệ seed ISO/user-data vì nó chứa thông tin nhạy cảm. Với key cho user mặc định, có thể dùng `ssh_authorized_keys` ở cấp cao nhất thay vì khối user `root`.
-
-Ví dụ tạo seed ISO, image overlay và chạy TCG:
+Ví dụ tạo seed ISO, image overlay và chạy TCG; user-data do người quản trị cung cấp được giữ nguyên, không có SSH policy hoặc key mặc định được pipeline thêm vào:
 
 ```sh
+cat > user-data <<'EOF'
+#cloud-config
+# Add per-instance configuration here if desired.
+EOF
 printf 'instance-id: minhneko-vm-001\nlocal-hostname: minhneko-vm\n' > meta-data
 bash tools/create-qemu-seed-iso.sh seed.iso user-data meta-data
 qemu-img create -f qcow2 -F qcow2 -b "$(realpath ubuntu-24.04-server-minhneko-cloud-amd64.img)" vm.qcow2
@@ -63,7 +44,7 @@ Dùng `-accel kvm -cpu host` thay cho TCG nếu host có KVM và ưu tiên tốc
 
 Workflow ghi `MemAvailable` của guest cùng một phép đo kernel-memory proxy từ `/proc/meminfo`: `Slab + KernelStack + PageTables + SecPageTables + Percpu + VmallocUsed` (chỉ cộng các trường có trên kernel). Mỗi image phải boot-test với proxy không vượt quá 100 MiB. Đây là chỉ số thực nghiệm có định nghĩa cụ thể, không đồng nhất với RSS của một process hay toàn bộ mọi loại kernel allocation; nó phụ thuộc image, dịch vụ, cấu hình VM và thời điểm lấy mẫu. Vì vậy không xem đây là bảo đảm rằng kernel luôn dùng dưới 100 MiB trong mọi workload.
 
-Image giữ nguyên dịch vụ/package của upstream để bảo toàn hành vi cloud distro; không tắt bừa cloud-init, SSH, mạng, udev hay systemd chỉ để giảm RAM. Số liệu guest được lưu trong artifact và manifest để theo dõi trước khi đưa ra kết luận tối ưu hóa.
+Image giữ nguyên dịch vụ/package của upstream để bảo toàn hành vi cloud distro; không tắt bừa cloud-init, SSH, mạng, udev hay systemd chỉ để giảm RAM. Số liệu guest được lưu trong artifact và manifest để theo dõi.
 
 ## Kiểm tra và release
 
