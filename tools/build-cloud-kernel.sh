@@ -198,7 +198,7 @@ package_path="$repo_dir/../$package_file"
 [[ "$(dpkg-deb -f "$package_path" Package)" == "$package_name" ]] || fail "Wrong image package name."
 [[ "$(dpkg-deb -f "$package_path" Architecture)" == amd64 ]] || fail "Image package is not amd64."
 [[ "$(dpkg-deb -f "$package_path" Version)" == "$KDEB_PKGVERSION" ]] || fail "Wrong Debian package version."
-dpkg-deb -c "$package_path" | grep -Eq '/ax88796b_rust\.ko(\.(xz|zst|gz))?$' ||
+dpkg-deb -c "$package_path" | grep -E '/ax88796b_rust\.ko(\.(xz|zst|gz))?$' >/dev/null ||
     fail "The Rust AX88796B driver is missing from the kernel package."
 if [[ -f debian/files ]] && grep -Eq '^linux-image-.*-dbg_.*\.deb[[:space:]]' debian/files; then
     fail "Unexpected debug package was generated despite the nokerneldbg build profile."
