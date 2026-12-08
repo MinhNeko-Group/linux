@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag; the version suffix is used in the release title
+        description: Unique release tag; published releases use sequential numeric versions
         required: true
         default: cloud-amd64-6.18-qemu-20261208
         type: string
@@ -164,7 +164,11 @@ jobs:
             cp "$dir/manifest.txt" "release-assets/$distro-manifest.txt"
           done
           (cd release-assets && sha256sum ./*.img > SHA256SUMS)
-          version="${RELEASE_TAG#cloud-amd64-}"
+          published_release_count="$(gh release list --repo "$GITHUB_REPOSITORY" \
+            --limit 1000 --json tagName,isDraft,isPrerelease \
+            --jq '[.[] | select(.tagName | startswith("cloud-amd64-")) | select(.isDraft == false and .isPrerelease == false)] | length')"
+          [[ "$published_release_count" =~ ^[0-9]+$ ]]
+          version=$((published_release_count + 1))
           cat > release-notes.md <<NOTES
           Four AMD64 cloud images, derived from the official Ubuntu and Debian generic cloud images.
 

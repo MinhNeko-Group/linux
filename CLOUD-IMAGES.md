@@ -48,9 +48,9 @@ Image giữ nguyên dịch vụ/package của upstream để bảo toàn hành v
 
 ## Kiểm tra và release
 
-Chạy thủ công workflow **Building kernel and cloud images** trên GitHub Actions. Matrix build đủ Debian 12/13 và Ubuntu 22.04/24.04; release chỉ được tạo khi cả bốn image qua build và boot-test. Input `release_tag` phải bắt đầu bằng `cloud-amd64-`; phần suffix trở thành version trong tên release, ví dụ:
+Chạy thủ công workflow **Building kernel and cloud images** trên GitHub Actions. Matrix build đủ Debian 12/13 và Ubuntu 22.04/24.04; release chỉ được tạo khi cả bốn image qua build và boot-test. Input `release_tag` phải bắt đầu bằng `cloud-amd64-` và là duy nhất. Tên release dùng số thứ tự tăng theo các release đã xuất bản; run thất bại không làm tăng số:
 
-`MinhNeko Cloud Images | Version 6.18-qemu-20261208`
+`MinhNeko Cloud Images | Version 1`
 
 Mỗi release gồm bốn `.img`, bốn manifest và `SHA256SUMS`. Kiểm tra checksum như sau:
 
