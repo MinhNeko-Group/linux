@@ -172,9 +172,11 @@ printf 'UUID=%s / ext4 defaults 0 1\n' "$root_uuid" > "$rootfs/etc/fstab"
 mkdir -p "$rootfs/usr/local/sbin" "$rootfs/etc/systemd/system"
 cat > "$rootfs/usr/local/sbin/minimal-qemu-boot-marker" <<'MARKER'
 #!/bin/sh
+kernel_release="$(uname -r)"
 mem_kib="$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
+printf 'MINHNEKO_MINIMAL_KERNEL_RELEASE=%s\n' "$kernel_release"
 printf 'MINHNEKO_MINIMAL_GUEST_MEM_KIB=%s\n' "$mem_kib"
-printf 'MINHNEKO_MINIMAL_BOOT_OK=6.18.0-qemu\n'
+printf 'MINHNEKO_MINIMAL_BOOT_OK=%s\n' "$kernel_release"
 MARKER
 chmod 0755 "$rootfs/usr/local/sbin/minimal-qemu-boot-marker"
 cat > "$rootfs/etc/systemd/system/minimal-qemu-boot-marker.service" <<'UNIT'
@@ -255,8 +257,10 @@ run_boot_test() {
     local accelerator="$1" cpu="$2"
     local log_file="$out_dir/boot-$cpu.log"
     local stderr_file="$out_dir/qemu-$cpu.stderr"
+    local normalized_log="$work_dir/boot-$cpu.normalized.log"
     local qga_socket="$work_dir/qga-$cpu.sock"
     local start_ns end_ns status mem_kib elapsed_ms qemu_pid max_rss_kib current_rss_kib
+    local guest_kernel_release
     rm -f "$qga_socket"
     log "Boot testing with $accelerator at -m ${guest_mib}M."
     start_ns="$(date +%s%N)"
@@ -279,7 +283,7 @@ run_boot_test() {
         if [[ "$current_rss_kib" =~ ^[0-9]+$ ]] && (( current_rss_kib > max_rss_kib )); then
             max_rss_kib="$current_rss_kib"
         fi
-        if grep -Fq 'MINHNEKO_MINIMAL_BOOT_OK=6.18.0-qemu' "$log_file" 2>/dev/null; then
+        if grep -Fq 'MINHNEKO_MINIMAL_BOOT_OK=' "$log_file" 2>/dev/null; then
             end_ns="$(date +%s%N)"
             break
         fi
@@ -298,16 +302,22 @@ run_boot_test() {
     set -e
     elapsed_ms="$(( (end_ns - start_ns) / 1000000 ))"
     [[ "$status" -eq 0 || "$status" -eq 143 ]] || fail "QEMU $accelerator exited with status $status."
-    grep -Fq 'MINHNEKO_MINIMAL_BOOT_OK=6.18.0-qemu' "$log_file" || {
+    sed 's/\r$//' "$log_file" > "$normalized_log"
+    grep -Fq 'MINHNEKO_MINIMAL_BOOT_OK=' "$normalized_log" || {
         cat "$log_file" >&2
         fail "QEMU $accelerator did not reach the minimal Debian userspace boot marker."
     }
-    grep -Fq 'Linux version 6.18.0-qemu' "$log_file" || fail "Unexpected kernel version in $accelerator log."
-    mem_kib="$(sed -n 's/^MINHNEKO_MINIMAL_GUEST_MEM_KIB=\([0-9][0-9]*\)$/\1/p' "$log_file" | tail -n 1)"
+    guest_kernel_release="$(sed -n 's/^MINHNEKO_MINIMAL_KERNEL_RELEASE=//p' "$normalized_log" | tail -n 1)"
+    [[ "$guest_kernel_release" == 6.18.0-qemu ]] || {
+        cat "$normalized_log" >&2
+        fail "Unexpected guest kernel release in $accelerator: '${guest_kernel_release:-missing}'."
+    }
+    mem_kib="$(sed -n 's/^MINHNEKO_MINIMAL_GUEST_MEM_KIB=\([0-9][0-9]*\)$/\1/p' "$normalized_log" | tail -n 1)"
     [[ "$mem_kib" =~ ^[0-9]+$ ]] || fail "Guest MemTotal was not reported by $accelerator."
     (( mem_kib <= max_guest_kib )) || fail "Guest MemTotal ${mem_kib} KiB exceeds 100 decimal MB."
-    printf '%s elapsed_to_userspace_ms=%s guest_memtotal_kib=%s host_qemu_max_rss_kib=%s\n' \
-        "$accelerator" "$elapsed_ms" "$mem_kib" "$max_rss_kib" | tee -a "$out_dir/boot-metrics.txt"
+    printf '%s guest_kernel_release=%s elapsed_to_userspace_ms=%s guest_memtotal_kib=%s host_qemu_max_rss_kib=%s\n' \
+        "$accelerator" "$guest_kernel_release" "$elapsed_ms" "$mem_kib" "$max_rss_kib" \
+        | tee -a "$out_dir/boot-metrics.txt"
 }
 
 run_boot_test 'tcg,thread=single' max
