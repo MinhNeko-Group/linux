@@ -148,6 +148,8 @@ for _ in $(seq 1 50); do [[ -b "$partition" ]] && break; sleep 0.1; done
 [[ -b "$partition" ]] || fail "Partition node $partition did not appear."
 mkfs.ext4 -q -F -L qemu-minimal -m 0 "$partition"
 root_uuid="$(blkid -s UUID -o value "$partition")"
+root_partuuid="$(blkid -s PARTUUID -o value "$partition")"
+[[ -n "$root_partuuid" ]] || fail "Could not read the MBR partition PARTUUID for the kernel root= argument."
 mkdir -p "$mount_dir"
 mount "$partition" "$mount_dir"
 mounted=true
@@ -229,7 +231,7 @@ set default=0
 set timeout=0
 menuentry 'Linux 6.18 QEMU minimal' {
     search --no-floppy --fs-uuid --set=root $root_uuid
-    linux /boot/vmlinuz-6.18.0-qemu root=UUID=$root_uuid ro rootwait console=ttyS0,115200n8 panic=1 loglevel=4 systemd.show_status=no
+    linux /boot/vmlinuz-6.18.0-qemu root=PARTUUID=$root_partuuid ro rootwait console=ttyS0,115200n8 panic=1 loglevel=4 systemd.show_status=no
 }
 GRUBCFG
 # The 1 MiB partition offset leaves GRUB enough post-MBR space for core.img.
