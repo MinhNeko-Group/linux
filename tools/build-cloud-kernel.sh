@@ -64,16 +64,19 @@ bindgen_version="$("$BINDGEN" --version)"
     fail "Expected pinned bindgen 0.69.5; found $bindgen_version."
 [[ -e "$LIBCLANG_PATH/libclang.so" || -e "$LIBCLANG_PATH/libclang-19.so" ]] ||
     fail "Missing LLVM 19 libclang development library under $LIBCLANG_PATH."
-export RUST_LIB_SRC="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+RUST_LIB_SRC="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+export RUST_LIB_SRC
 [[ -f "$RUST_LIB_SRC/core/src/lib.rs" ]] || fail "Rust 1.82.0 rust-src component is missing."
 
 source_sha="$(git rev-parse --verify HEAD)"
 source_dirty=false
 [[ -z "$(git status --porcelain --untracked-files=normal)" ]] || source_dirty=true
 input_config_sha256="$(sha256sum .config | cut -d ' ' -f1)"
-export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$source_sha")"
+SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$source_sha")"
+export SOURCE_DATE_EPOCH
 export TZ=UTC LC_ALL=C
-export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T UTC %Y')"
+KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %T UTC %Y')"
+export KBUILD_BUILD_TIMESTAMP
 export KBUILD_BUILD_USER=minhneko KBUILD_BUILD_HOST=cloud-builder
 # debian/rules derives its banner build number from the Debian revision; use
 # that same deterministic value rather than an incrementing .version counter.
@@ -143,6 +146,11 @@ cloud_symbols=(
 for symbol in "${cloud_symbols[@]}"; do
     scripts/config --file .config --enable "$symbol"
 done
+# Build one real Rust-written kernel driver while keeping the general kernel
+# and the matching C implementation path as the default for other hardware.
+# The module targets Asix AX88796B-family PHYs and is inert on generic QEMU.
+scripts/config --file .config --enable RUST_PHYLIB_ABSTRACTIONS \
+    --module AX88796B_PHY --enable AX88796B_RUST_PHY
 make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 olddefconfig
 
 validate_config() {
@@ -152,6 +160,9 @@ validate_config() {
     grep -qx '# CONFIG_LOCALVERSION_AUTO is not set' .config || fail "LOCALVERSION_AUTO must be disabled."
     grep -qx 'CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y' .config || fail "Kernel must retain -O2 performance optimization."
     grep -qx 'CONFIG_LTO_CLANG_THIN=y' .config || fail "Clang ThinLTO is unavailable or was not enabled."
+    grep -qx 'CONFIG_RUST_PHYLIB_ABSTRACTIONS=y' .config || fail "Rust PHYLIB abstractions were not enabled."
+    grep -qx 'CONFIG_AX88796B_PHY=m' .config || fail "AX88796B PHY module must remain optional."
+    grep -qx 'CONFIG_AX88796B_RUST_PHY=y' .config || fail "Rust AX88796B PHY implementation was not enabled."
     grep -qx '# CONFIG_DEBUG_KERNEL is not set' .config || fail "DEBUG_KERNEL must remain disabled for the lean build."
     if grep -Eq '^CONFIG_DEBUG_INFO=y$|^CONFIG_DEBUG_INFO_DWARF[^=]*=y$|^CONFIG_DEBUG_INFO_BTF[^=]*=y$' .config; then
         fail "DWARF/BTF debug information must remain disabled for the lean build."
@@ -187,6 +198,8 @@ package_path="$repo_dir/../$package_file"
 [[ "$(dpkg-deb -f "$package_path" Package)" == "$package_name" ]] || fail "Wrong image package name."
 [[ "$(dpkg-deb -f "$package_path" Architecture)" == amd64 ]] || fail "Image package is not amd64."
 [[ "$(dpkg-deb -f "$package_path" Version)" == "$KDEB_PKGVERSION" ]] || fail "Wrong Debian package version."
+dpkg-deb -c "$package_path" | grep -Eq '/ax88796b_rust\.ko(\.(xz|zst|gz))?$' ||
+    fail "The Rust AX88796B driver is missing from the kernel package."
 if [[ -f debian/files ]] && grep -Eq '^linux-image-.*-dbg_.*\.deb[[:space:]]' debian/files; then
     fail "Unexpected debug package was generated despite the nokerneldbg build profile."
 fi
@@ -221,6 +234,7 @@ llvm=-19
 c_optimization=-O2
 lto=clang-thin-experimental
 rust_support=CONFIG_RUST
+rust_driver=ax88796b_rust.ko (optional Asix PHY module)
 debug_symbols=disabled
 jobs=$jobs
 kcflags=$KCFLAGS
