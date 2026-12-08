@@ -45,7 +45,8 @@ cat > "$work/customize.sh" <<'CUSTOMIZE_SCRIPT'
 #!/bin/bash
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
+# Install the local kernel package without refreshing large vendor indexes.
+# The kernel package has no extra dependencies in these cloud images.
 apt-get install -y --no-install-recommends /tmp/custom-linux-image.deb
 # The vendor images are expected to ship their original SSH server/cloud-init.
 test -x /usr/sbin/sshd
@@ -108,9 +109,9 @@ run_boot_test() {
         'MINHNEKO_RUST_DRIVER_OK=ax88796b_rust.ko'; do
         grep -F "$marker" "$work/boot-$name.log" || { tail -180 "$work/boot-$name.log"; exit 1; }
     done
-    grep -E '^MINHNEKO_CLOUD_INIT_OK=' "$work/boot-$name.log" >/dev/null
-    kernel_kib="$(sed -n 's/^MINHNEKO_KERNEL_MEMORY_PROXY_KIB=//p' "$work/boot-$name.log" | tail -n 1)"
-    memavailable_kib="$(sed -n 's/^MINHNEKO_GUEST_MEMAVAILABLE_KIB=//p' "$work/boot-$name.log" | tail -n 1)"
+    grep -F 'MINHNEKO_CLOUD_INIT_OK=' "$work/boot-$name.log" >/dev/null
+    kernel_kib="$(sed -n 's/.*MINHNEKO_KERNEL_MEMORY_PROXY_KIB=\([0-9][0-9]*\).*/\1/p' "$work/boot-$name.log" | tail -n 1)"
+    memavailable_kib="$(sed -n 's/.*MINHNEKO_GUEST_MEMAVAILABLE_KIB=\([0-9][0-9]*\).*/\1/p' "$work/boot-$name.log" | tail -n 1)"
     [[ "$kernel_kib" =~ ^[0-9]+$ && "$memavailable_kib" =~ ^[0-9]+$ ]]
     (( kernel_kib <= 102400 )) || { echo "Kernel memory proxy over 100 MiB in $name: $kernel_kib KiB" >&2; exit 1; }
     printf '%s distro=%s kernel_memory_proxy_kib=%s guest_memavailable_kib=%s\n' \
