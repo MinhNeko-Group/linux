@@ -1,20 +1,15 @@
-name: Build AMD64 server cloud images
+name: Building kernel and cloud images
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: New release tag (existing releases will not be overwritten)
+        description: Unique release tag; published releases use sequential numeric versions
         required: true
-        default: cloud-amd64-6.18-qemu-20261207
+        default: cloud-amd64-6.18-qemu-20261208
         type: string
       kernel_run_id:
         description: Optional successful kernel artifact run ID; kernel source must match
-        required: false
-        default: ''
-        type: string
-      image_run_id:
-        description: Optional run with successful images to refresh; unsuccessful distro jobs build fresh
         required: false
         default: ''
         type: string
@@ -39,6 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
         run: |
+          set -euo pipefail
           [[ "$KERNEL_RUN_ID" =~ ^[0-9]+$ ]]
           source_sha=$(gh run view "$KERNEL_RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
           git fetch --depth=1 origin "$source_sha"
@@ -52,9 +48,15 @@ jobs:
           path: dist-kernel
           run-id: ${{ inputs.kernel_run_id }}
           github-token: ${{ github.token }}
-      - name: Verify reused artifact checksums
+      - name: Verify reused kernel checksums and Rust driver
         if: inputs.kernel_run_id != ''
-        run: cd dist-kernel && sha256sum -c SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist-kernel
+          sha256sum -c SHA256SUMS
+          grep -F 'rust_driver=ax88796b_rust.ko' build-metadata.txt
+          grep -qx 'CONFIG_RUST=y' kernel.config
+          grep -qx 'CONFIG_AX88796B_RUST_PHY=y' kernel.config
       - name: Install kernel build dependencies
         if: inputs.kernel_run_id == ''
         run: |
@@ -65,7 +67,7 @@ jobs:
           rustup toolchain install 1.82.0 --profile minimal --component rust-src
           cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Build custom AMD64 kernel package
+      - name: Build optimized AMD64 kernel with Rust PHY driver
         if: inputs.kernel_run_id == ''
         env:
           RUSTUP_TOOLCHAIN: 1.82.0
@@ -82,7 +84,7 @@ jobs:
   images:
     needs: kernel
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -93,35 +95,16 @@ jobs:
         with:
           name: kernel-amd64
           path: dist-kernel
-      - name: Select successful image job for reuse
-        id: reuse
-        if: inputs.image_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE_RUN_ID: ${{ inputs.image_run_id }}
-          DISTRO: ${{ matrix.distro }}
-        run: |
-          [[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ ]]
-          gh run view "$IMAGE_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs > previous-jobs.json
-          python3 -c 'import json,os; jobs=json.load(open("previous-jobs.json"))["jobs"]; reuse=any(j["name"]=="images ("+os.environ["DISTRO"]+")" and j["conclusion"]=="success" for j in jobs); print("reuse="+str(reuse).lower())' >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
-        if: steps.reuse.outputs.reuse == 'true'
-        with:
-          name: cloud-${{ matrix.distro }}
-          path: reused-cloud/${{ matrix.distro }}
-          run-id: ${{ inputs.image_run_id }}
-          github-token: ${{ github.token }}
-      - name: Install native image build and boot-test tools
+      - name: Install native image build and QEMU test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils genisoimage ovmf \
-            isc-dhcp-client dhcpcd-base
+          sudo apt-get install -y qemu-utils qemu-system-x86 libguestfs-tools cloud-image-utils \
+            genisoimage ovmf python3 isc-dhcp-client dhcpcd-base
           # libguestfs auto-selects passt when installed; its sandbox fails on this runner.
-          # Without this optional package it uses QEMU's SLIRP user-mode network.
-          sudo apt-get remove -y passt
+          # Without passt, QEMU's SLIRP user-mode networking is used.
+          sudo apt-get remove -y passt || true
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
-          # Ubuntu kernel files are root-readable by default; supermin is unprivileged.
           if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
             sudo apt-get install -y linux-image-generic
           fi
@@ -134,37 +117,13 @@ jobs:
           LIBGUESTFS_BACKEND=direct guestfish --network -a /tmp/guestfs-network-test.img \
             run : debug sh 'ip -4 route show default | grep -q "^default " && getent ahostsv4 deb.debian.org'
           rm -f /tmp/guestfs-network-test.img
-      - name: Verify reused image and original build evidence
-        if: steps.reuse.outputs.reuse == 'true'
+      - name: Build vendor-based image and test KVM, UEFI and TCG
         env:
           DISTRO: ${{ matrix.distro }}
         run: |
-          cd "reused-cloud/$DISTRO"
-          sha256sum -c SHA256SUMS
-          test -s "$DISTRO-server-minhneko-cloud-amd64.img"
-          qemu-img info --output=json "$DISTRO-server-minhneko-cloud-amd64.img" > "$RUNNER_TEMP/reused-$DISTRO-image-info.json"
-          python3 -c 'import json,sys; infos=[json.load(open(p)) for p in sys.argv[1:]]; assert all(i["format"]=="qcow2" and not i.get("backing-filename") and not i.get("full-backing-filename") for i in infos)' image-info.json "$RUNNER_TEMP/reused-$DISTRO-image-info.json"
-          test -s "$DISTRO-systemd-source.tar.gz"
-          tar -tzf "$DISTRO-systemd-source.tar.gz" >/dev/null
-          grep -qx "Distribution: $DISTRO" manifest.txt
-          grep -qx 'Kernel: 6.18.0-qemu' manifest.txt
-          grep -qx 'Status: success' minhneko-systemd-build/manifest.txt
-          for firmware in bios uefi; do
-            grep -F 'MINHNEKO_BOOT_OK=6.18.0-qemu' "boot-$firmware.log"
-            grep -F 'MINHNEKO_ARCH=x86_64' "boot-$firmware.log"
-            grep -E 'MINHNEKO_SYSTEMD_OK=.*\+minhneko1' "boot-$firmware.log"
-            grep -F 'MINHNEKO_SERVICES_OK=systemctl,udev,journald,ssh,dhcp,dns,cloud-init' "boot-$firmware.log"
-          done
-      - name: Build or refresh image and test BIOS plus UEFI
-        env:
-          DISTRO: ${{ matrix.distro }}
-          REUSE_IMAGE: ${{ steps.reuse.outputs.reuse }}
-        run: |
+          set -euo pipefail
           kernel_deb=$(find "$PWD/dist-kernel" -maxdepth 1 -name 'linux-image-*_amd64.deb' -print -quit)
           test -n "$kernel_deb"
-          if [[ "$REUSE_IMAGE" == true ]]; then
-            export REUSE_IMAGE_DIR="$PWD/reused-cloud/$DISTRO"
-          fi
           ./tools/build-cloud-image.sh "$DISTRO" "$kernel_deb"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -179,12 +138,13 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: downloaded
-      - name: Prepare assets and publish a new release
+      - name: Prepare assets and publish a release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -198,16 +158,33 @@ jobs:
           mkdir release-assets
           for distro in debian-12 debian-13 ubuntu-22.04 ubuntu-24.04; do
             dir="downloaded/cloud-$distro"
-            cp "$dir/$distro-server-minhneko-cloud-amd64.img" release-assets/
+            image="$distro-server-minhneko-cloud-amd64.img"
+            test -s "$dir/$image"
+            cp "$dir/$image" release-assets/
+            cp "$dir/manifest.txt" "release-assets/$distro-manifest.txt"
           done
-          cat > release-notes.md <<'NOTES'
-          Kernel updates:
-          - Rust support enabled (CONFIG_RUST=y).
-          - Clang ThinLTO enabled as an experimental optimization; no TCG/KVM parity is claimed.
-          - Unneeded kernel debug, ftrace and SLUB-debug instrumentation disabled; DEBUG_WX retained.
-          - SquashFS XZ and XATTR support enabled.
-          - QEMU kernel release string: 6.18.0-qemu.
+          (cd release-assets && sha256sum ./*.img > SHA256SUMS)
+          published_release_count="$(gh release list --repo "$GITHUB_REPOSITORY" \
+            --limit 1000 --json tagName,isDraft,isPrerelease \
+            --jq '[.[] | select(.tagName | startswith("cloud-amd64-")) | select(.isDraft == false and .isPrerelease == false)] | length')"
+          [[ "$published_release_count" =~ ^[0-9]+$ ]]
+          version=$((published_release_count + 1))
+          cat > release-notes.md <<NOTES
+          Four AMD64 cloud images, derived from the official Ubuntu and Debian generic cloud images.
+
+          Version: $version
+          The vendor userspace, package set and SSH/cloud-init configuration are preserved;
+          only the custom kernel package and package-cache cleanup are applied.
+
+          Kernel: Linux 6.18.0-qemu, built with C as the primary language, Rust support and
+          the optional Rust Asix PHY module. QEMU TCG was boot-tested using multi-threaded
+          translation and the QEMU max CPU model. Kernel memory accounting is a documented
+          /proc/meminfo proxy measured during the cloud boot test, not a universal RSS guarantee.
+
+          All images are QCOW2 despite the .img filename. Verify downloaded files with SHA256SUMS.
+          SSH keys, host keys and root access policy are untouched from the upstream image.
           NOTES
           gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Linux 6.18 QEMU AMD64 Server cloud images (.img) — Debian & Ubuntu" \
+            --target "$GITHUB_SHA" \
+            --title "MinhNeko Cloud Images | Version $version" \
             --notes-file release-notes.md
