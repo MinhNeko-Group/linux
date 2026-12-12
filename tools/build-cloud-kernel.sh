@@ -290,9 +290,13 @@ package_path="$repo_dir/../$package_file"
 [[ "$(dpkg-deb -f "$package_path" Package)" == "$package_name" ]] || fail "Wrong image package name."
 [[ "$(dpkg-deb -f "$package_path" Architecture)" == amd64 ]] || fail "Image package is not amd64."
 [[ "$(dpkg-deb -f "$package_path" Version)" == "$KDEB_PKGVERSION" ]] || fail "Wrong Debian package version."
-dpkg-deb -c "$package_path" | grep -E '/ax88796b_rust\.ko(\.(xz|zst|gz))?$' >/dev/null ||
+# Save the full listing first: grep -q on a pipe can close early, causing
+# dpkg-deb/tar to fail with SIGPIPE under this script's pipefail setting.
+package_contents="$wrapper_dir/package-contents"
+dpkg-deb -c "$package_path" > "$package_contents" || fail "Could not list the kernel package contents."
+grep -Eq '/ax88796b_rust\.ko(\.(xz|zst|gz))?$' "$package_contents" ||
     fail "The Rust AX88796B driver is missing from the kernel package."
-dpkg-deb -c "$package_path" | grep -Eq '/[^/]+\.ko\.zst$' ||
+grep -Eq '/[^/]+\.ko\.zst$' "$package_contents" ||
     fail "No Zstandard-compressed kernel modules were found in the image package."
 if [[ -f debian/files ]] && grep -Eq '^linux-image-.*-dbg_.*\.deb[[:space:]]' debian/files; then
     fail "Unexpected debug package was generated despite the nokerneldbg build profile."
