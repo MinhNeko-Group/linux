@@ -128,10 +128,12 @@ scripts/config --file .config --set-str LOCALVERSION -qemu \
 # Keep optimized C/Clang and Rust builds, trim broad diagnostic instrumentation,
 # and retain the existing iwlwifi tracing setting when it is enabled. DEBUG_WX
 # remains enabled as a one-time security check.
+# With EXPERT disabled, upstream v7.3 hides and defaults these three options to
+# y; do not enable EXPERT solely to change those broader configuration defaults.
 debug_symbols=(
-    DEBUG_KERNEL DEBUG_BOOT_PARAMS DEBUG_BUGVERBOSE DEBUG_DEVRES DEBUG_ENTRY
-    DEBUG_FS DEBUG_FS_ALLOW_ALL DEBUG_MEMORY_INIT DEBUG_MISC DEBUG_STACK_USAGE
-    FUNCTION_TRACER SLUB_DEBUG BLK_DEV_IO_TRACE TRACEFS_AUTOMOUNT_DEPRECATED
+    DEBUG_KERNEL DEBUG_BOOT_PARAMS DEBUG_DEVRES DEBUG_ENTRY DEBUG_FS
+    DEBUG_FS_ALLOW_ALL DEBUG_MISC DEBUG_STACK_USAGE FUNCTION_TRACER
+    BLK_DEV_IO_TRACE TRACEFS_AUTOMOUNT_DEPRECATED
 )
 for symbol in "${debug_symbols[@]}"; do
     scripts/config --file .config --disable "$symbol"
@@ -237,6 +239,10 @@ validate_config() {
     grep -qx 'CONFIG_MODULE_COMPRESS_ZSTD=y' .config || fail "Modules must use Zstandard compression."
     grep -qx 'CONFIG_MODULE_COMPRESS_ALL=y' .config || fail "All loadable modules must be compressed."
     grep -qx '# CONFIG_DEBUG_KERNEL is not set' .config || fail "DEBUG_KERNEL must remain disabled for the lean build."
+    for symbol in DEBUG_BUGVERBOSE DEBUG_MEMORY_INIT SLUB_DEBUG; do
+        grep -qx "CONFIG_${symbol}=y" .config || fail "Expected upstream v7.3 default CONFIG_${symbol}=y with EXPERT disabled."
+    done
+    grep -qx '# CONFIG_SLUB_DEBUG_ON is not set' .config || fail "Runtime SLUB debugging must remain disabled."
     grep -qx '# CONFIG_FUNCTION_TRACER is not set' .config || fail "Function tracing must remain disabled."
     grep -qx '# CONFIG_BLK_DEV_IO_TRACE is not set' .config || fail "Block-I/O tracing must remain disabled."
     grep -qx '# CONFIG_TRACEFS_AUTOMOUNT_DEPRECATED is not set' .config || fail "Deprecated tracefs automount must remain disabled."
@@ -335,6 +341,8 @@ rust_support=CONFIG_RUST
 rust_driver=ax88796b_rust.ko (optional Asix PHY module)
 iwlwifi_device_tracing=$iwlwifi_device_tracing
 event_tracing_support=$iwlwifi_device_tracing
+upstream_default_debug_symbols=DEBUG_BUGVERBOSE,DEBUG_MEMORY_INIT,SLUB_DEBUG
+slub_debug_on=disabled
 network_settings_not_defined_by_v7_3=$network_config_unsupported_list
 function_tracer=disabled
 block_io_tracing=disabled
