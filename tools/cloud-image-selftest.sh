@@ -13,7 +13,7 @@ trap on_error ERR
 [[ $(cat /proc/1/comm) == systemd ]] || { echo 'PID 1 is not systemd' >&2; exit 1; }
 
 kernel_release="$(uname -r)"
-[[ "$kernel_release" == 6.18.0-qemu ]] || { echo "Unexpected kernel: $kernel_release" >&2; exit 1; }
+[[ "$kernel_release" == 7.3.0-qemu ]] || { echo "Unexpected kernel: $kernel_release" >&2; exit 1; }
 [[ -x /usr/sbin/sshd ]] || { echo 'Upstream image does not provide openssh-server.' >&2; exit 1; }
 command -v cloud-init >/dev/null || { echo 'Upstream image does not provide cloud-init.' >&2; exit 1; }
 # Accounting proxy, not a universal definition of all kernel-resident bytes.
@@ -30,6 +30,13 @@ mem_total_kib="$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
 }
 
 modinfo ax88796b_rust >/dev/null || { echo 'The optional Rust PHY driver is missing.' >&2; exit 1; }
+[[ -c /dev/net/tun ]] || { echo '/dev/net/tun is missing; CONFIG_TUN did not initialize.' >&2; exit 1; }
+ip tuntap add dev minhneko-tun-test mode tun
+ip link show dev minhneko-tun-test >/dev/null
+ip tuntap del dev minhneko-tun-test mode tun
+ip tuntap add dev minhneko-tap-test mode tap
+ip link show dev minhneko-tap-test >/dev/null
+ip tuntap del dev minhneko-tap-test mode tap
 ip -4 route show default | grep -q '^default '
 getent ahostsv4 deb.debian.org >/dev/null
 systemctl --failed --no-pager || true
@@ -39,6 +46,7 @@ printf 'MINHNEKO_KERNEL_MEMORY_PROXY_KIB=%s\n' "$kernel_memory_kib"
 printf 'MINHNEKO_GUEST_MEMTOTAL_KIB=%s\n' "$mem_total_kib"
 printf 'MINHNEKO_GUEST_MEMAVAILABLE_KIB=%s\n' "$mem_available_kib"
 printf 'MINHNEKO_RUST_DRIVER_OK=ax88796b_rust.ko\n'
+printf 'MINHNEKO_TUN_OK=tun,tap\n'
 printf 'MINHNEKO_SSH_OK=upstream-openssh-server\n'
 printf 'MINHNEKO_CLOUD_INIT_OK=%s\n' "$(cloud-init --version 2>/dev/null | head -n 1)"
 printf 'MINHNEKO_ARCH=%s\n' "$(uname -m)"

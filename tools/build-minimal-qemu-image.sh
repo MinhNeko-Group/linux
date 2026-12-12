@@ -30,8 +30,8 @@ metadata_value() {
 }
 
 kernel_release="$(metadata_value kernel_release)"
-[[ "$kernel_release" == 6.18.0-qemu ]] ||
-    fail "Validated kernel release must be 6.18.0-qemu; found '${kernel_release:-missing}'."
+[[ "$kernel_release" == 7.3.0-qemu ]] ||
+    fail "Validated kernel release must be 7.3.0-qemu; found '${kernel_release:-missing}'."
 source_dirty="$(metadata_value source_dirty)"
 [[ "$source_dirty" == false ]] || fail "Refusing a kernel built from a dirty source tree."
 metadata_source_sha="$(metadata_value source_sha)"
@@ -58,7 +58,7 @@ max_guest_kib=97656
 out_dir="${OUTPUT_DIR:-$repo_dir/dist-minimal}"
 mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
-image="$out_dir/linux-6.18-qemu-minimal-amd64.img"
+image="$out_dir/linux-7.3.0-qemu-minimal-amd64.img"
 rm -f "$image" "$out_dir/SHA256SUMS" "$out_dir/boot-metrics.txt" \
     "$out_dir/package-list.txt" "$out_dir"/boot-*.log "$out_dir"/qemu-*.stderr
 : > "$out_dir/boot-metrics.txt"
@@ -226,14 +226,14 @@ Additional boot dependency: systemd-sysv
 SSH service is installed but disabled until credentials and networking are configured.
 PACKAGES
 
-install -m 0644 arch/x86/boot/bzImage "$rootfs/boot/vmlinuz-6.18.0-qemu"
+install -m 0644 arch/x86/boot/bzImage "$rootfs/boot/vmlinuz-7.3.0-qemu"
 mkdir -p "$rootfs/boot/grub"
 cat > "$rootfs/boot/grub/grub.cfg" <<GRUBCFG
 set default=0
 set timeout=0
-menuentry 'Linux 6.18 QEMU minimal' {
+menuentry 'Linux 7.3 QEMU minimal' {
     search --no-floppy --fs-uuid --set=root $root_uuid
-    linux /boot/vmlinuz-6.18.0-qemu root=PARTUUID=$root_partuuid ro rootwait console=ttyS0,115200n8 panic=1 loglevel=4 systemd.show_status=no
+    linux /boot/vmlinuz-7.3.0-qemu root=PARTUUID=$root_partuuid ro rootwait console=ttyS0,115200n8 panic=1 loglevel=4 systemd.show_status=no
 }
 GRUBCFG
 # The 1 MiB partition offset leaves GRUB enough post-MBR space for core.img.
@@ -308,7 +308,7 @@ run_boot_test() {
         fail "QEMU $accelerator did not reach the minimal Debian userspace boot marker."
     }
     guest_kernel_release="$(sed -n 's/^MINHNEKO_MINIMAL_KERNEL_RELEASE=//p' "$normalized_log" | tail -n 1)"
-    [[ "$guest_kernel_release" == 6.18.0-qemu ]] || {
+    [[ "$guest_kernel_release" == 7.3.0-qemu ]] || {
         cat "$normalized_log" >&2
         fail "Unexpected guest kernel release in $accelerator: '${guest_kernel_release:-missing}'."
     }

@@ -6,8 +6,8 @@
 #   sudo apt-get install -y --no-install-recommends build-essential bc bison flex \
 #     libssl-dev libelf-dev libdw-dev python3 rsync kmod cpio debhelper dpkg-dev \
 #     fakeroot pkg-config clang-19 lld-19 llvm-19 libclang-19-dev zstd xz-utils
-#   rustup toolchain install 1.82.0 --profile minimal --component rust-src
-#   cargo +1.82.0 install --locked --force --version 0.69.5 bindgen-cli
+#   rustup toolchain install 1.85.0 --profile minimal --component rust-src
+#   cargo +1.85.0 install --locked --force --version 0.71.1 bindgen-cli
 #   echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 # LLVM 19 packages must already be available from the runner's configured apt
 # repositories. If enabling BTF in the input config, also install dwarves.
@@ -38,14 +38,14 @@ export KBUILD_DEBARCH=amd64 KCONFIG_CONFIG=.config
 # CONFIG_LOCALVERSION supplies the suffix. Explicitly empty LOCALVERSION also
 # suppresses setlocalversion's automatic '+' on untagged or shallow checkouts.
 export LOCALVERSION=''
-export RUSTUP_TOOLCHAIN=1.82.0 RUSTC=rustc HOSTRUSTC=rustc RUSTDOC=rustdoc
+export RUSTUP_TOOLCHAIN=1.85.0 RUSTC=rustc HOSTRUSTC=rustc RUSTDOC=rustdoc
 export BINDGEN="${BINDGEN:-bindgen}" LIBCLANG_PATH=/usr/lib/llvm-19/lib
-export KDEB_PKGVERSION=6.18.0-minhneko.qemu.1 KDEB_CHANGELOG_DIST=noble
+export KDEB_PKGVERSION=7.3.0-minhneko.qemu.1 KDEB_CHANGELOG_DIST=noble
 # Clang 19 reports AMD DML2's 2056-byte frame against CONFIG_FRAME_WARN=2048.
 # Keep that warning visible and retain the driver; all other WERROR checks stay.
 export KCFLAGS="${KCFLAGS:-} -Wno-error=frame-larger-than"
 export KDEB_SOURCENAME=linux-upstream
-expected_release=6.18.0-qemu
+expected_release=7.3.0-qemu
 
 for tool in make git nproc bc bison flex perl python3 rsync depmod cpio \
     pkg-config dpkg-buildpackage dpkg-deb dpkg-architecture dpkg-parsechangelog \
@@ -55,18 +55,18 @@ for tool in make git nproc bc bison flex perl python3 rsync depmod cpio \
     command -v "$tool" >/dev/null || fail "Missing build tool: $tool (see setup at the top of this script)."
 done
 # Check before invoking rustc: rustup must not auto-fetch an absent toolchain.
-rustup toolchain list | grep -Eq '^1\.82\.0(-|[[:space:]]|$)' ||
-    fail "Install Rust 1.82.0 with rust-src in the workflow before running this script."
+rustup toolchain list | grep -Eq '^1\.85\.0(-|[[:space:]]|$)' ||
+    fail "Install Rust 1.85.0 with rust-src in the workflow before running this script."
 rustc_version="$(rustc --version)"
-[[ "$rustc_version" == 'rustc 1.82.0 '* ]] || fail "Expected Rust 1.82.0; found $rustc_version."
+[[ "$rustc_version" == 'rustc 1.85.0 '* ]] || fail "Expected Rust 1.85.0; found $rustc_version."
 bindgen_version="$("$BINDGEN" --version)"
-[[ "$bindgen_version" == 'bindgen 0.69.5' ]] ||
-    fail "Expected pinned bindgen 0.69.5; found $bindgen_version."
+[[ "$bindgen_version" == 'bindgen 0.71.1' ]] ||
+    fail "Expected pinned bindgen 0.71.1; found $bindgen_version."
 [[ -e "$LIBCLANG_PATH/libclang.so" || -e "$LIBCLANG_PATH/libclang-19.so" ]] ||
     fail "Missing LLVM 19 libclang development library under $LIBCLANG_PATH."
 RUST_LIB_SRC="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
 export RUST_LIB_SRC
-[[ -f "$RUST_LIB_SRC/core/src/lib.rs" ]] || fail "Rust 1.82.0 rust-src component is missing."
+[[ -f "$RUST_LIB_SRC/core/src/lib.rs" ]] || fail "Rust 1.85.0 rust-src component is missing."
 
 source_sha="$(git rev-parse --verify HEAD)"
 source_dirty=false
@@ -112,7 +112,7 @@ else
     log 'Preserving input DWARF/BTF settings; no debug .deb will be built (DWARF compilation may cost space/time).'
 fi
 
-log "Checking Rust availability with LLVM 19 and bindgen 0.69.5 (source $source_sha)."
+log "Checking Rust availability with LLVM 19 and bindgen 0.71.1 (source $source_sha)."
 make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 rustavailable
 
 # Do not replace .config with a defconfig: apply only the targeted QEMU,
@@ -137,7 +137,7 @@ scripts/config --file .config --disable LTO_NONE --disable LTO_CLANG_FULL \
     --enable LTO_CLANG_THIN
 cloud_symbols=(
     X86_64 BLOCK PCI VIRTIO_MENU VIRTIO VIRTIO_PCI VIRTIO_PCI_LEGACY
-    VIRTIO_BLK NET INET NETDEVICES VIRTIO_NET VIRTIO_CONSOLE
+    VIRTIO_BLK NET INET NETDEVICES VIRTIO_NET VIRTIO_CONSOLE TUN
     SCSI BLK_DEV_SD SCSI_VIRTIO TTY SERIAL_8250 SERIAL_8250_CONSOLE
     ATA ATA_PIIX EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD
     # Ubuntu Server's preinstalled snaps use XZ-compressed SquashFS images.
@@ -146,12 +146,35 @@ cloud_symbols=(
 for symbol in "${cloud_symbols[@]}"; do
     scripts/config --file .config --enable "$symbol"
 done
+# Keep the timer tick low for reduced server/TCG overhead, while retaining
+# NO_HZ_IDLE; compress loadable modules with Zstandard to reduce disk use.
+scripts/config --file .config --disable HZ_250 --disable HZ_300 --disable HZ_1000 \
+    --enable HZ_100 --enable MODULE_COMPRESS --enable MODULE_COMPRESS_ZSTD \
+    --enable MODULE_COMPRESS_ALL
 # Build one real Rust-written kernel driver while keeping the general kernel
 # and the matching C implementation path as the default for other hardware.
 # The module targets Asix AX88796B-family PHYs and is inert on generic QEMU.
 scripts/config --file .config --enable RUST_PHYLIB_ABSTRACTIONS \
     --module AX88796B_PHY --enable AX88796B_RUST_PHY
+network_config_snapshot="$wrapper_dir/network-config-before-olddefconfig"
+{
+    awk '
+        /^CONFIG_NET=y$/ { networking = 1 }
+        /^CONFIG_NETDEVICES=y$/ { devices = 1 }
+        /^CONFIG_WLAN=y$/ && devices { devices = 2 }
+        (networking || devices) && /^CONFIG_.*=(y|m)$/ { print }
+        /^# end of Networking options$/ { networking = 0 }
+        /^# Wireless WAN$/ && devices == 2 { devices = 0 }
+        /^CONFIG_WIRELESS=y$/ { print }
+    ' .config
+    grep -E '^CONFIG_(NET[A-Z0-9_]*|INET[A-Z0-9_]*|IP_[A-Z0-9_]*|IP6_[A-Z0-9_]*|IPV[A-Z0-9_]*|TUN|TAP|VETH|BRIDGE|VLAN[A-Z0-9_]*|WIREGUARD|WIRELESS|WLAN[A-Z0-9_]*|CFG80211|MAC80211)=([ym])$' .config || true
+} | sort -u > "$network_config_snapshot"
+network_config_count="$(wc -l < "$network_config_snapshot")"
 make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 olddefconfig
+while IFS= read -r setting; do
+    grep -Fqx -- "$setting" .config || fail "Kconfig dropped enabled network setting: $setting"
+done < "$network_config_snapshot"
+log "Preserved $network_config_count enabled network settings through olddefconfig."
 
 validate_config() {
     grep -qx 'CONFIG_RUST=y' .config ||
@@ -163,6 +186,13 @@ validate_config() {
     grep -qx 'CONFIG_RUST_PHYLIB_ABSTRACTIONS=y' .config || fail "Rust PHYLIB abstractions were not enabled."
     grep -qx 'CONFIG_AX88796B_PHY=m' .config || fail "AX88796B PHY module must remain optional."
     grep -qx 'CONFIG_AX88796B_RUST_PHY=y' .config || fail "Rust AX88796B PHY implementation was not enabled."
+    grep -qx 'CONFIG_TUN=y' .config || fail "TUN/TAP support must be built in."
+    grep -qx 'CONFIG_NO_HZ_IDLE=y' .config || fail "Idle tick suppression must be retained."
+    grep -qx 'CONFIG_HZ_100=y' .config || fail "Expected the reduced 100 Hz timer frequency."
+    grep -qx 'CONFIG_HZ=100' .config || fail "Expected a 100 Hz kernel timer."
+    grep -qx 'CONFIG_MODULE_COMPRESS=y' .config || fail "Module compression must stay enabled."
+    grep -qx 'CONFIG_MODULE_COMPRESS_ZSTD=y' .config || fail "Modules must use Zstandard compression."
+    grep -qx 'CONFIG_MODULE_COMPRESS_ALL=y' .config || fail "All loadable modules must be compressed."
     grep -qx '# CONFIG_DEBUG_KERNEL is not set' .config || fail "DEBUG_KERNEL must remain disabled for the lean build."
     if grep -Eq '^CONFIG_DEBUG_INFO=y$|^CONFIG_DEBUG_INFO_DWARF[^=]*=y$|^CONFIG_DEBUG_INFO_BTF[^=]*=y$' .config; then
         fail "DWARF/BTF debug information must remain disabled for the lean build."
@@ -200,6 +230,8 @@ package_path="$repo_dir/../$package_file"
 [[ "$(dpkg-deb -f "$package_path" Version)" == "$KDEB_PKGVERSION" ]] || fail "Wrong Debian package version."
 dpkg-deb -c "$package_path" | grep -E '/ax88796b_rust\.ko(\.(xz|zst|gz))?$' >/dev/null ||
     fail "The Rust AX88796B driver is missing from the kernel package."
+dpkg-deb -c "$package_path" | grep -Eq '/[^/]+\.ko\.zst$' ||
+    fail "No Zstandard-compressed kernel modules were found in the image package."
 if [[ -f debian/files ]] && grep -Eq '^linux-image-.*-dbg_.*\.deb[[:space:]]' debian/files; then
     fail "Unexpected debug package was generated despite the nokerneldbg build profile."
 fi
@@ -216,9 +248,14 @@ if [[ -f System.map ]]; then
 fi
 config_sha256="$(sha256sum .config | cut -d ' ' -f1)"
 kernel_image_sha256="$(sha256sum arch/x86/boot/bzImage | cut -d ' ' -f1)"
+package_size_bytes="$(stat -c %s "$package_path")"
+bzimage_size_bytes="$(stat -c %s arch/x86/boot/bzImage)"
 cat > "$output_dir/build-metadata.txt" <<METADATA
 source_sha=$source_sha
 source_dirty=$source_dirty
+upstream_source=torvalds/linux
+upstream_tag=v7.3
+upstream_commit=c03c1a14507dfaf8b856c2608f9ac216021fc222
 input_config_sha256=$input_config_sha256
 config_sha256=$config_sha256
 source_date_epoch=$SOURCE_DATE_EPOCH
@@ -227,6 +264,11 @@ package_name=$package_name
 package_version=$KDEB_PKGVERSION
 package_architecture=amd64
 kernel_image_sha256=$kernel_image_sha256
+kernel_image_size_bytes=$bzimage_size_bytes
+kernel_package_size_bytes=$package_size_bytes
+kernel_hz=100
+module_compression=zstd
+tun=y
 rustc=$rustc_version
 bindgen=$bindgen_version
 clang=$(clang-19 --version | head -n 1)

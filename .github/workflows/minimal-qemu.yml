@@ -23,18 +23,18 @@ jobs:
             clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev \
             build-essential debhelper dpkg-dev rsync libdw-dev libelf-dev libssl-dev bc bison flex \
             kmod fakeroot cpio pkg-config python3 zstd xz-utils
-          rustup toolchain install 1.82.0 --profile minimal --component rust-src
-          cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
+          rustup toolchain install 1.85.0 --profile minimal --component rust-src
+          cargo +1.85.0 install bindgen-cli --version 0.71.1 --locked --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build Rust-enabled AMD64 kernel with trimmed debug configuration
         env:
-          RUSTUP_TOOLCHAIN: 1.82.0
+          RUSTUP_TOOLCHAIN: 1.85.0
           LIBCLANG_PATH: /usr/lib/llvm-19/lib
           LLVM: '-19'
         run: ./tools/build-cloud-kernel.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-6.18-qemu-kernel-build
+          name: linux-7.3.0-qemu-kernel-build
           path: |
             arch/x86/boot/bzImage
             dist-kernel/build-metadata.txt
@@ -56,15 +56,15 @@ jobs:
             debootstrap debian-archive-keyring util-linux udev
       - uses: actions/download-artifact@v4
         with:
-          name: linux-6.18-qemu-kernel-build
+          name: linux-7.3.0-qemu-kernel-build
           path: .
       - name: Build Debian minbase QCOW2 and test at 90 MiB under TCG and KVM
         run: sudo ./tools/build-minimal-qemu-image.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-6.18-qemu-minimal-amd64
+          name: linux-7.3.0-qemu-minimal-amd64
           path: |
-            dist-minimal/linux-6.18-qemu-minimal-amd64.img
+            dist-minimal/linux-7.3.0-qemu-minimal-amd64.img
             dist-minimal/SHA256SUMS
             dist-minimal/boot-metrics.txt
             dist-minimal/package-list.txt

@@ -15,6 +15,21 @@ trap 'rm -rf "$work"' EXIT
 pkg="$(dpkg-deb -f "$kernel_deb" Package)"
 [[ $pkg == linux-image-* ]] || { echo 'Expected a linux-image package.' >&2; exit 1; }
 kernel_release="${pkg#linux-image-}"
+[[ $kernel_release == 7.3.0-qemu ]] || { echo "Expected Linux 7.3.0-qemu, got $kernel_release." >&2; exit 1; }
+kernel_config="$repo_dir/dist-kernel/kernel.config"
+kernel_metadata="$repo_dir/dist-kernel/build-metadata.txt"
+[[ -s "$kernel_config" ]] || { echo 'Missing validated dist-kernel/kernel.config.' >&2; exit 1; }
+[[ -s "$kernel_metadata" ]] || { echo 'Missing validated dist-kernel/build-metadata.txt.' >&2; exit 1; }
+grep -qx 'CONFIG_TUN=y' "$kernel_config"
+grep -qx 'CONFIG_NO_HZ_IDLE=y' "$kernel_config"
+grep -qx 'CONFIG_HZ_100=y' "$kernel_config"
+grep -qx 'CONFIG_HZ=100' "$kernel_config"
+grep -qx 'CONFIG_MODULE_COMPRESS_ZSTD=y' "$kernel_config"
+grep -qx 'CONFIG_MODULE_COMPRESS_ALL=y' "$kernel_config"
+grep -qx 'upstream_tag=v7.3' "$kernel_metadata"
+grep -qx 'kernel_hz=100' "$kernel_metadata"
+grep -qx 'module_compression=zstd' "$kernel_metadata"
+grep -qx 'tun=y' "$kernel_metadata"
 for tool in curl qemu-img virt-customize virt-sparsify genisoimage qemu-system-x86_64; do
     command -v "$tool" >/dev/null || { echo "Missing: $tool" >&2; exit 1; }
 done
@@ -106,7 +121,8 @@ run_boot_test() {
         "MINHNEKO_BOOT_OK=$kernel_release" \
         'MINHNEKO_ARCH=x86_64' \
         'MINHNEKO_SSH_OK=upstream-openssh-server' \
-        'MINHNEKO_RUST_DRIVER_OK=ax88796b_rust.ko'; do
+        'MINHNEKO_RUST_DRIVER_OK=ax88796b_rust.ko' \
+        'MINHNEKO_TUN_OK=tun,tap'; do
         grep -F "$marker" "$work/boot-$name.log" || { tail -180 "$work/boot-$name.log"; exit 1; }
     done
     grep -F 'MINHNEKO_CLOUD_INIT_OK=' "$work/boot-$name.log" >/dev/null
@@ -144,7 +160,14 @@ Upstream-userspace: preserved; no systemd rebuild, package removal or general di
 Default-user: $default_user (from the upstream cloud image)
 Custom-change: install kernel package $pkg ($(dpkg-deb -f "$kernel_deb" Version)); remove package download cache only
 Kernel: $kernel_release
+Kernel-source: torvalds/linux v7.3 (final release tag)
 Rust-driver: ax88796b_rust.ko optional Asix PHY module; generic kernel remains C-dominant
+TUN-TAP: CONFIG_TUN=y; guest smoke test created and removed one tun and one tap interface
+Kernel-timer: CONFIG_HZ=100 with idle tick suppression retained for reduced periodic overhead
+Module-compression: Zstandard for all loadable modules
+Kernel-package-size-bytes: $(stat -c %s "$kernel_deb")
+Image-file-size-bytes: $(stat -c %s "$image")
+Image-allocated-file-bytes: $(du -B1 "$image" | cut -f1)
 SSH-and-cloud-init: upstream packages, keys and configuration untouched
 Root-access: upstream image default retained
 TCG-test: QEMU TCG multi-thread with -cpu max; runtime accelerator settings are external to the image

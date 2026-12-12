@@ -17,7 +17,7 @@ Thay đổi chủ đích trong image là cài kernel AMD64 tùy biến và dọn
 
 ## Kernel, Rust và QEMU TCG
 
-Kernel 6.18 được build từ Linux source trong repository, dùng C làm ngôn ngữ chủ đạo, LLVM/Clang `-O2`, ThinLTO thử nghiệm và Rust support. Một module PHY Asix viết bằng Rust (`ax88796b_rust.ko`) được build ở dạng module tùy chọn; nó chỉ hữu ích với phần cứng Asix tương ứng và không được nạp trên QEMU thông thường. Secure Boot không được hỗ trợ vì kernel chưa ký.
+Kernel 7.3.0 được build từ tag phát hành cuối cùng `v7.3` của `torvalds/linux`, dùng C làm ngôn ngữ chủ đạo, LLVM/Clang `-O2`, ThinLTO thử nghiệm và Rust support. TUN/TAP (`CONFIG_TUN=y`) được bật; self-test tạo rồi xóa cả tun và tap interface. Timer kernel chọn 100 Hz để giảm periodic interrupt overhead; các module tải được nén Zstandard để giảm dung lượng package. Một module PHY Asix viết bằng Rust (`ax88796b_rust.ko`) được build ở dạng module tùy chọn; nó chỉ hữu ích với phần cứng Asix tương ứng và không được nạp trên QEMU thông thường. Secure Boot không được hỗ trợ vì kernel chưa ký.
 
 Mỗi image được thử boot bằng QEMU/KVM BIOS, QEMU/KVM UEFI và QEMU TCG BIOS. TCG test dùng `-accel tcg,thread=multi -cpu max`; đây là cấu hình chạy QEMU, không phải tùy chọn có thể đóng gói hoàn toàn vào disk image. Hiệu năng TCG thực tế còn phụ thuộc phiên bản QEMU, CPU host, số vCPU và workload; workflow không tuyên bố một mức tăng tốc nếu chưa có benchmark đối chứng.
 
@@ -50,7 +50,7 @@ Image giữ nguyên dịch vụ/package của upstream để bảo toàn hành v
 
 Chạy thủ công workflow **Building kernel and cloud images** trên GitHub Actions. Matrix build đủ Debian 12/13 và Ubuntu 22.04/24.04; release chỉ được tạo khi cả bốn image qua build và boot-test. Input `release_tag` phải bắt đầu bằng `cloud-amd64-` và là duy nhất. Tên release dùng số thứ tự tăng theo các release đã xuất bản; run thất bại không làm tăng số:
 
-`MinhNeko Cloud Images | Version 1`
+`MinhNeko Cloud Images | Version 2` (release thành công kế tiếp sau Version 1; các lần sau tăng tuần tự)
 
 Mỗi release gồm bốn `.img`, bốn manifest và `SHA256SUMS`. Kiểm tra checksum như sau:
 

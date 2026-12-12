@@ -6,7 +6,7 @@ on:
       release_tag:
         description: Unique release tag; published releases use sequential numeric versions
         required: true
-        default: cloud-amd64-6.18-qemu-20261208
+        default: cloud-amd64-7.3.0-qemu-20261212
         type: string
       kernel_run_id:
         description: Optional successful kernel artifact run ID; kernel source must match
@@ -57,6 +57,13 @@ jobs:
           grep -F 'rust_driver=ax88796b_rust.ko' build-metadata.txt
           grep -qx 'CONFIG_RUST=y' kernel.config
           grep -qx 'CONFIG_AX88796B_RUST_PHY=y' kernel.config
+          grep -qx 'CONFIG_TUN=y' kernel.config
+          grep -qx 'CONFIG_NO_HZ_IDLE=y' kernel.config
+          grep -qx 'CONFIG_HZ_100=y' kernel.config
+          grep -qx 'CONFIG_HZ=100' kernel.config
+          grep -qx 'CONFIG_MODULE_COMPRESS_ZSTD=y' kernel.config
+          grep -qx 'CONFIG_MODULE_COMPRESS_ALL=y' kernel.config
+          grep -qx 'upstream_tag=v7.3' build-metadata.txt
       - name: Install kernel build dependencies
         if: inputs.kernel_run_id == ''
         run: |
@@ -64,13 +71,13 @@ jobs:
           sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev libclang-19-dev \
             build-essential debhelper dpkg-dev rsync libdw-dev libelf-dev libssl-dev bc bison flex \
             kmod fakeroot cpio pkg-config python3 zstd xz-utils
-          rustup toolchain install 1.82.0 --profile minimal --component rust-src
-          cargo +1.82.0 install bindgen-cli --version 0.69.5 --locked --force
+          rustup toolchain install 1.85.0 --profile minimal --component rust-src
+          cargo +1.85.0 install bindgen-cli --version 0.71.1 --locked --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Build optimized AMD64 kernel with Rust PHY driver
         if: inputs.kernel_run_id == ''
         env:
-          RUSTUP_TOOLCHAIN: 1.82.0
+          RUSTUP_TOOLCHAIN: 1.85.0
           LIBCLANG_PATH: /usr/lib/llvm-19/lib
           LLVM: '-19'
         run: ./tools/build-cloud-kernel.sh
@@ -176,8 +183,10 @@ jobs:
           The vendor userspace, package set and SSH/cloud-init configuration are preserved;
           only the custom kernel package and package-cache cleanup are applied.
 
-          Kernel: Linux 6.18.0-qemu, built with C as the primary language, Rust support and
-          the optional Rust Asix PHY module. QEMU TCG was boot-tested using multi-threaded
+          Kernel: Linux 7.3.0-qemu from the final torvalds/linux v7.3 tag, built with C as the
+          primary language, Rust support, TUN/TAP, a 100 Hz timer and Zstandard-compressed
+          modules, plus the optional Rust Asix PHY module. TUN and TAP interfaces were
+          created and removed in each guest smoke test. QEMU TCG was boot-tested using multi-threaded
           translation and the QEMU max CPU model. Kernel memory accounting is a documented
           /proc/meminfo proxy measured during the cloud boot test, not a universal RSS guarantee.
 

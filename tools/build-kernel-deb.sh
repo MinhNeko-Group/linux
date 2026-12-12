@@ -35,11 +35,11 @@ export ARCH="$arch"
 export CROSS_COMPILE="$cross_compile"
 export LLVM="$llvm"
 export KBUILD_DEBARCH=amd64
-export KDEB_PKGVERSION="${KDEB_PKGVERSION:-6.18.0-minhneko1}"
+export KDEB_PKGVERSION="${KDEB_PKGVERSION:-7.3.0-minhneko1}"
 export KDEB_CHANGELOG_DIST="${KDEB_CHANGELOG_DIST:-noble}"
 
-if command -v rustup >/dev/null && rustup toolchain list | grep -q '^1\.82\.0'; then
-    export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.82.0}"
+if command -v rustup >/dev/null && rustup toolchain list | grep -q '^1\.85\.0'; then
+    export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.85.0}"
 fi
 
 make -j"$jobs" bindeb-pkg
