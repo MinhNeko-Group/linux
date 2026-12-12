@@ -31,12 +31,12 @@ mem_total_kib="$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
 
 modinfo ax88796b_rust >/dev/null || { echo 'The optional Rust PHY driver is missing.' >&2; exit 1; }
 [[ -c /dev/net/tun ]] || { echo '/dev/net/tun is missing; CONFIG_TUN did not initialize.' >&2; exit 1; }
-ip tuntap add dev minhneko-tun-test mode tun
-ip link show dev minhneko-tun-test >/dev/null
-ip tuntap del dev minhneko-tun-test mode tun
-ip tuntap add dev minhneko-tap-test mode tap
-ip link show dev minhneko-tap-test >/dev/null
-ip tuntap del dev minhneko-tap-test mode tap
+ip tuntap add dev mn-tun0 mode tun
+ip link show dev mn-tun0 >/dev/null
+ip tuntap del dev mn-tun0 mode tun
+ip tuntap add dev mn-tap0 mode tap
+ip link show dev mn-tap0 >/dev/null
+ip tuntap del dev mn-tap0 mode tap
 ip -4 route show default | grep -q '^default '
 getent ahostsv4 deb.debian.org >/dev/null
 systemctl --failed --no-pager || true
