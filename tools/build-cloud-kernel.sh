@@ -119,18 +119,31 @@ make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 rustavailable
 # debug-trim and optimization changes below. Built-in VirtIO PCI, disk and
 # network drivers allow cloud guests to boot without relying on distro modules.
 # Built-in ATA/PIIX also lets the standalone BIOS image boot its root disk.
+iwlwifi_device_tracing=false
+if grep -qx 'CONFIG_IWLWIFI_DEVICE_TRACING=y' .config; then
+    iwlwifi_device_tracing=true
+fi
 scripts/config --file .config --set-str LOCALVERSION -qemu \
     --disable LOCALVERSION_AUTO --enable RUST
-# Keep optimized C/Clang and Rust builds, but remove diagnostic-only runtime
-# instrumentation. DEBUG_WX remains enabled as a one-time security check.
+# Keep optimized C/Clang and Rust builds, trim broad diagnostic instrumentation,
+# and retain the existing iwlwifi tracing setting when it is enabled. DEBUG_WX
+# remains enabled as a one-time security check.
 debug_symbols=(
     DEBUG_KERNEL DEBUG_BOOT_PARAMS DEBUG_BUGVERBOSE DEBUG_DEVRES DEBUG_ENTRY
     DEBUG_FS DEBUG_FS_ALLOW_ALL DEBUG_MEMORY_INIT DEBUG_MISC DEBUG_STACK_USAGE
-    FTRACE FUNCTION_TRACER SLUB_DEBUG
+    FUNCTION_TRACER SLUB_DEBUG BLK_DEV_IO_TRACE TRACEFS_AUTOMOUNT_DEPRECATED
 )
 for symbol in "${debug_symbols[@]}"; do
     scripts/config --file .config --disable "$symbol"
 done
+# FTRACE is only the Kconfig parent for ENABLE_DEFAULT_TRACERS here; do not
+# enable function tracing or block-I/O tracing. The event-tracing core is
+# required to preserve an already-enabled IWLWIFI_DEVICE_TRACING network option.
+scripts/config --file .config --disable FTRACE --disable ENABLE_DEFAULT_TRACERS
+if [[ "$iwlwifi_device_tracing" == true ]]; then
+    scripts/config --file .config --enable FTRACE --enable ENABLE_DEFAULT_TRACERS \
+        --enable IWLWIFI_DEVICE_TRACING
+fi
 # ThinLTO is experimental; use it as a measured C-code optimization trial,
 # not as a claim that guest TCG can match KVM.
 scripts/config --file .config --disable LTO_NONE --disable LTO_CLANG_FULL \
@@ -156,6 +169,14 @@ scripts/config --file .config --disable HZ_250 --disable HZ_300 --disable HZ_100
 # The module targets Asix AX88796B-family PHYs and is inert on generic QEMU.
 scripts/config --file .config --enable RUST_PHYLIB_ABSTRACTIONS \
     --module AX88796B_PHY --enable AX88796B_RUST_PHY
+upstream_removed_network_symbols=(
+    MDIO_BUS NET_VENDOR_ALTEON NET_VENDOR_FUJITSU NET_VENDOR_NETERION
+    NET_VENDOR_PACKET_ENGINES TCP_SIGPOOL
+)
+kconfig_symbols="$wrapper_dir/kconfig-symbols"
+grep -RhoE --exclude-dir=.git --include='Kconfig*' \
+    '^[[:space:]]*(menu)?config[[:space:]]+[A-Z0-9_]+' . |
+    awk '{ print $2 }' | sort -u > "$kconfig_symbols"
 network_config_snapshot="$wrapper_dir/network-config-before-olddefconfig"
 {
     awk '
@@ -171,10 +192,32 @@ network_config_snapshot="$wrapper_dir/network-config-before-olddefconfig"
 } | sort -u > "$network_config_snapshot"
 network_config_count="$(wc -l < "$network_config_snapshot")"
 make LLVM=-19 LLVM_IAS=1 ARCH=x86_64 olddefconfig
+network_config_unsupported=()
 while IFS= read -r setting; do
+    symbol="${setting#CONFIG_}"
+    symbol="${symbol%%=*}"
+    is_known_upstream_removed=false
+    for removed_symbol in "${upstream_removed_network_symbols[@]}"; do
+        if [[ "$symbol" == "$removed_symbol" ]]; then
+            is_known_upstream_removed=true
+            break
+        fi
+    done
+    if [[ "$is_known_upstream_removed" == true ]] &&
+        ! grep -Fqx -- "$symbol" "$kconfig_symbols"; then
+        network_config_unsupported+=("$setting")
+        continue
+    fi
     grep -Fqx -- "$setting" .config || fail "Kconfig dropped enabled network setting: $setting"
 done < "$network_config_snapshot"
-log "Preserved $network_config_count enabled network settings through olddefconfig."
+network_config_supported_count=$((network_config_count - ${#network_config_unsupported[@]}))
+network_config_unsupported_list=none
+if ((${#network_config_unsupported[@]})); then
+    printf -v network_config_unsupported_list '%s,' "${network_config_unsupported[@]}"
+    network_config_unsupported_list="${network_config_unsupported_list%,}"
+    log "Upstream v7.3 no longer defines these enabled legacy network settings: $network_config_unsupported_list"
+fi
+log "Preserved $network_config_supported_count enabled network settings still defined by v7.3 through olddefconfig."
 
 validate_config() {
     grep -qx 'CONFIG_RUST=y' .config ||
@@ -194,6 +237,19 @@ validate_config() {
     grep -qx 'CONFIG_MODULE_COMPRESS_ZSTD=y' .config || fail "Modules must use Zstandard compression."
     grep -qx 'CONFIG_MODULE_COMPRESS_ALL=y' .config || fail "All loadable modules must be compressed."
     grep -qx '# CONFIG_DEBUG_KERNEL is not set' .config || fail "DEBUG_KERNEL must remain disabled for the lean build."
+    grep -qx '# CONFIG_FUNCTION_TRACER is not set' .config || fail "Function tracing must remain disabled."
+    grep -qx '# CONFIG_BLK_DEV_IO_TRACE is not set' .config || fail "Block-I/O tracing must remain disabled."
+    grep -qx '# CONFIG_TRACEFS_AUTOMOUNT_DEPRECATED is not set' .config || fail "Deprecated tracefs automount must remain disabled."
+    if [[ "$iwlwifi_device_tracing" == true ]]; then
+        grep -qx 'CONFIG_FTRACE=y' .config || fail "FTRACE Kconfig parent is required to retain iwlwifi event tracing."
+        grep -qx 'CONFIG_ENABLE_DEFAULT_TRACERS=y' .config || fail "Minimal event-tracing support was not retained."
+        grep -qx 'CONFIG_TRACING=y' .config || fail "Kconfig removed the event-tracing infrastructure required by iwlwifi."
+        grep -qx 'CONFIG_EVENT_TRACING=y' .config || fail "Kconfig removed event tracing required by iwlwifi."
+        grep -qx 'CONFIG_IWLWIFI_DEVICE_TRACING=y' .config || fail "Enabled iwlwifi device tracing was not preserved."
+    else
+        grep -qx '# CONFIG_FTRACE is not set' .config || fail "FTRACE must stay disabled when no network device tracing requires it."
+        grep -qx '# CONFIG_ENABLE_DEFAULT_TRACERS is not set' .config || fail "Default tracers must stay disabled when not required."
+    fi
     if grep -Eq '^CONFIG_DEBUG_INFO=y$|^CONFIG_DEBUG_INFO_DWARF[^=]*=y$|^CONFIG_DEBUG_INFO_BTF[^=]*=y$' .config; then
         fail "DWARF/BTF debug information must remain disabled for the lean build."
     fi
@@ -277,7 +333,12 @@ c_optimization=-O2
 lto=clang-thin-experimental
 rust_support=CONFIG_RUST
 rust_driver=ax88796b_rust.ko (optional Asix PHY module)
-debug_symbols=disabled
+iwlwifi_device_tracing=$iwlwifi_device_tracing
+event_tracing_support=$iwlwifi_device_tracing
+network_settings_not_defined_by_v7_3=$network_config_unsupported_list
+function_tracer=disabled
+block_io_tracing=disabled
+tracefs_automount=disabled
 jobs=$jobs
 kcflags=$KCFLAGS
 deb_build_profiles=$DEB_BUILD_PROFILES

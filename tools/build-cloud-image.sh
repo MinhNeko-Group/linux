@@ -27,6 +27,8 @@ grep -qx 'CONFIG_HZ=100' "$kernel_config"
 grep -qx 'CONFIG_MODULE_COMPRESS_ZSTD=y' "$kernel_config"
 grep -qx 'CONFIG_MODULE_COMPRESS_ALL=y' "$kernel_config"
 grep -qx 'upstream_tag=v7.3' "$kernel_metadata"
+network_settings_not_defined_by_v7_3="$(sed -n 's/^network_settings_not_defined_by_v7_3=//p' "$kernel_metadata")"
+[[ -n "$network_settings_not_defined_by_v7_3" ]] || { echo 'Missing network config compatibility record in kernel metadata.' >&2; exit 1; }
 grep -qx 'kernel_hz=100' "$kernel_metadata"
 grep -qx 'module_compression=zstd' "$kernel_metadata"
 grep -qx 'tun=y' "$kernel_metadata"
@@ -165,6 +167,7 @@ Rust-driver: ax88796b_rust.ko optional Asix PHY module; generic kernel remains C
 TUN-TAP: CONFIG_TUN=y; guest smoke test created and removed one tun and one tap interface
 Kernel-timer: CONFIG_HZ=100 with idle tick suppression retained for reduced periodic overhead
 Module-compression: Zstandard for all loadable modules
+Legacy-network-config-not-defined-by-v7.3: $network_settings_not_defined_by_v7_3
 Kernel-package-size-bytes: $(stat -c %s "$kernel_deb")
 Image-file-size-bytes: $(stat -c %s "$image")
 Image-allocated-file-bytes: $(du -B1 "$image" | cut -f1)
